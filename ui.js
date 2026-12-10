@@ -32,6 +32,8 @@ export const STALLS=[
  {id:'sausage',name:'大腸包小腸',type:'food',item:'大腸包小腸',price:75,eat:'糯米腸夾烤香腸，再塞一瓣蒜頭，絕配。',
   lines:['大腸包小腸，蒜頭自己夾！','要加酸菜嗎？','黑胡椒還是原味？'],sign:['#22080a','#ffd9cf','#ff4a3a'],counter:'#a93226',roof:'#922b21',
   boss:{shirt:'#f5f5f5',hair:'#222',hairStyle:'short',apron:'#c0392b',skin:'#e0b08a',hat:'bucket',hatColor:'#ecf0f1'}},
+ {id:'fill4_acc',name:'推幣機',type:'game',game:'pusher',price:50,
+  lines:['推推看，金幣就快掉下來了！','紅金幣一次十枚喔！','手氣好的話整排一起掉！'],sign:['#14060a','#ffe0d8','#ff3a2a']},
  {id:'balloon',name:'射氣球',type:'game',game:'darts',price:50,
   lines:['十支飛鏢，金色氣球加碼！','手不要抖，瞄準再丟！','破一顆就有錢拿！'],sign:['#1a0f2e','#e9dcff','#a066ff'],counter:'#6a1b9a',roof:'#8e44ad',
   boss:{shirt:'#e67e22',hair:'#c0392b',hairStyle:'long',skin:'#f2c9a5'}},
@@ -100,7 +102,8 @@ const sfx={
   thunk(){tone(140,.12,'triangle',.25,.6);},
   whoosh(){noise(.2,.15,1800,.5);},
   win(){[660,880,1100,1320].forEach((f,i)=>tone(f,.18,'triangle',.12,0,i*.09));},
-  sad(){[520,440,350].forEach((f,i)=>tone(f,.25,'triangle',.1,0,i*.15));}
+  sad(){[520,440,350].forEach((f,i)=>tone(f,.25,'triangle',.1,0,i*.15));},
+  tink(v){tone(2400+Math.random()*1800,.06,'sine',.03+.05*(v||.5));}
 };
 
 /* ---------------- 小工具：吐司、畫布文字 ---------------- */
@@ -151,11 +154,14 @@ function mgResize(){const d=Math.min(devicePixelRatio,2);mgW=innerWidth;mgH=inne
 const GAME_INFO={
   goldfish:{title:'撈金魚',rules:['按住滑鼠或手指，紙網就會放進水裡。','移到魚的正下方再放開，就把魚撈起來。','紙網泡越久、動越快越容易破，大魚也比較重。','紙網破了就結束。一條魚 15 元，金魚 120 元。']},
   rings:{title:'套圈圈',rules:['在畫面上往上滑，把圈圈丟出去。','滑得越快丟得越遠，往左右斜滑可以調方向。','圈圈要整個套進瓶口才算。','前排 $10、往後 $20、$40，最後一排 $80。共 8 個圈。']},
-  darts:{title:'射氣球',rules:['移動滑鼠或手指瞄準，放開就射出飛鏢。','準心會跟著手晃，抓好時機再放。','一顆氣球 8 元，金色氣球 30 元。','一共 10 支飛鏢。']}
+  darts:{title:'射氣球',rules:['移動滑鼠或手指瞄準，放開就射出飛鏢。','準心會跟著手晃，抓好時機再放。','一顆氣球 8 元，金色氣球 30 元。','一共 10 支飛鏢。']},
+  pusher:{title:'推幣機',rules:['付 $50 換 20 枚代幣。','左右移動決定投幣位置，點一下（手機放開）投下一枚。','推板會把金幣往前推，掉進前方出口就贏回代幣；從兩側掉下去就沒了。','每第 15 枚是紅金幣，推下來一次贏 10 枚。','隨時按上方「結算」，手上代幣每枚換 $2.5。']}
 };
 function openGame(def){
   mgDef=def;panel='game';$('#prompt').hidden=true;$('#bubble').hidden=true;$('#gamePanel').hidden=false;mgResize();sync();
-  mg={goldfish:GoldfishGame,rings:RingGame,darts:DartGame}[def.game]();mg.init(mgW,mgH);
+  const f3=ui.games3d&&ui.games3d[def.game];
+  mg=f3?f3():{goldfish:GoldfishGame,rings:RingGame,darts:DartGame}[def.game]();mg.init(mgW,mgH);mg._fresh=true;
+  $('#gamePanel').style.background=mg.is3d?'transparent':'';$('#hud').style.visibility='hidden';$('#hint').style.visibility='hidden';mgX.clearRect(0,0,mgW,mgH);
   $('#mgTitle').textContent=def.name;showIntro();
 }
 function showIntro(){
@@ -168,16 +174,18 @@ function showIntro(){
 }
 function startGame(){
   if(coins<mgDef.price)return;spend(mgDef.price);sfx.coin();
-  mg.init(mgW,mgH);mg.start();mgState='play';$('#mgCard').hidden=true;
+  if(!mg._fresh)mg.init(mgW,mgH);mg._fresh=false;mg.start();mgState='play';$('#mgCard').hidden=true;
+  $('#mgCash').hidden=!mg.cashout;
 }
 function showResult(){
-  mgState='result';const r=mg.result();if(r.prize>0){earn(r.prize);sfx.win();}else sfx.sad();
+  mgState='result';$('#mgCash').hidden=true;const r=mg.result();if(r.prize>0){earn(r.prize);sfx.win();}else sfx.sad();
   const card=$('#mgCard');card.hidden=false;const can=coins>=mgDef.price;
   card.innerHTML=`<h2>${r.title}</h2><p class="result-num">${r.prize>0?'+$'+r.prize:'$0'}</p><p class="says">${r.msg}</p>
    <div class="row-btns"><button class="btn-plain" id="mgLeave">離開</button><button class="btn-red" id="mgGo" ${can?'':'disabled'}>${can?`再玩一次 $${mgDef.price}`:'錢不夠'}</button></div>`;
   $('#mgLeave').onclick=closeGame;$('#mgGo').onclick=startGame;
 }
-function closeGame(){panel=null;$('#gamePanel').hidden=true;mg=null;mgState='intro';sync();}
+function closeGame(){if(mg&&mg.dispose)mg.dispose();$('#hud').style.visibility='';$('#hint').style.visibility='';panel=null;$('#gamePanel').hidden=true;$('#mgCash').hidden=true;mg=null;mgState='intro';sync();}
+$('#mgCash').addEventListener('click',()=>{if(mg&&mg.cashout&&mgState==='play')mg.cashout();});
 $('#mgExit').addEventListener('click',closeGame);
 function mgPos(e){return{x:e.clientX,y:e.clientY};}
 mgC.addEventListener('pointerdown',e=>{if(!mg||mgState!=='play')return;mgC.setPointerCapture(e.pointerId);const p=mgPos(e);mg.down(p.x,p.y);});
@@ -439,6 +447,7 @@ function shade(hex){const n=parseInt(hex.slice(1),16),r=(n>>16)*.55|0,g=((n>>8)&
 
 export const ui={started:false,panel:null,mgResize:()=>{if(mg)mgResize();}};
 ui.toast=toast;
+ui.sfx=sfx;
 ui.trySpend=n=>{if(coins<n){toast('錢不夠了，先去吃點東西或玩遊戲賺一點吧。');return false;}spend(n);sfx.coin();return true;};
 ui.audio=()=>({AC,master});
 ui.setRiding=r=>{$('#prompt').hidden=true;$('#hint').style.opacity=r?'1':'0';$('#hint').textContent=r?(isTouch?'拖曳畫面四處看・按「下車」離開':'拖曳轉頭四處看・按 E 或「下車」離開'):$('#hint').textContent;};
@@ -450,8 +459,10 @@ ui.setPrompt=s=>{
   else pr.hidden=true;
 };
 ui.bubble=(text,x,y)=>{const b=$('#bubble');if(!text){b.hidden=true;return;}b.hidden=false;b.textContent=text;b.style.left=x+'px';b.style.top=(y-6)+'px';};
+ui.game3d=()=>mg&&mg.is3d?mg:null;
 ui.mgTick=dt=>{
   if(!mg)return;
+  if(mg.is3d){if(mgState==='play'){mg.update(dt);if(mg.done)showResult();}else mg.update(dt*0.6);$('#mgStatus').textContent=mg.status();return;}
   if(mgState==='play'){mg.update(dt);if(mg.done)showResult();}else mg.update(dt*0.5);
   mg.draw(mgX);$('#mgStatus').textContent=mg.status();
 };

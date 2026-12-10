@@ -7,6 +7,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as BGU from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { STALLS, FOODS, FILL_NAMES, SHOP_NAMES, initUI, ui } from './ui.js';
+import { makeGames } from './games3d.js';
 
 const $ = s => document.querySelector(s);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -36,7 +37,8 @@ scene.add(new THREE.HemisphereLight('#6b5a8f', '#2a1c12', 0.35));
 
 const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: HIGH ? 4 : 0 });
 const composer = new EffectComposer(renderer, rt);
-composer.addPass(new RenderPass(scene, camera));
+const renderPass = new RenderPass(scene, camera);
+composer.addPass(renderPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.42, 0.45, 0.88);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
@@ -74,6 +76,7 @@ function makeGLB(json, bin) {
 }
 // 下載進度（位元組）
 const prog = { loaded: 0, total: 0 };
+const AV = '?v=20261210d'; // 資產版本，更新模型時改這裡
 function showProgress(label) {
   const p = prog.total ? prog.loaded / prog.total : 0;
   bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
@@ -100,15 +103,30 @@ async function fetchText(url, label, estimate) {
   }
   throw lastErr;
 }
+async function fetchRetry(url, tries = 5) {
+  let err;
+  for (let i = 0; i < tries; i++) {
+    try { const r = await fetch(url, { cache: 'force-cache' }); if (r.ok) { await r.arrayBuffer(); return true; } err = new Error(url + ' ' + r.status); }
+    catch (e) { err = e; }
+    await new Promise(r => setTimeout(r, 500 * Math.pow(2, i)));
+  }
+  console.warn('貼圖多次重試仍失敗', url, err); return false;
+}
+async function prefetchImages(urls, conc = 6) {
+  let i = 0;
+  await Promise.all(Array.from({ length: conc }, async () => { while (i < urls.length) { const u = urls[i++]; await fetchRetry(u); } }));
+}
 async function loadModel(url, label, estimate) {
   const text = await fetchText(url, label, estimate);
   const j = JSON.parse(text);
+  const base0 = url.split('?')[0].slice(0, url.split('?')[0].lastIndexOf('/') + 1);
+  await prefetchImages((j.images || []).filter(im => im.uri && !im.uri.startsWith('data:')).map(im => base0 + im.uri));
   let bin = new Uint8Array(0);
   if (j.buffers && j.buffers[0] && j.buffers[0].uri && j.buffers[0].uri.startsWith('data:')) {
     const uri = j.buffers[0].uri; bin = b64ToBytes(uri.slice(uri.indexOf(',') + 1));
     delete j.buffers[0].uri; j.buffers[0].byteLength = bin.length;
   }
-  const base = url.slice(0, url.lastIndexOf('/') + 1);
+  const base = url.split('?')[0].slice(0, url.split('?')[0].lastIndexOf('/') + 1);
   return new Promise((res, rej) => gltfLoader.parse(makeGLB(j, bin), base, res, rej));
 }
 
@@ -119,12 +137,13 @@ let water = null, poolCenter = null;
 
 async function loadWorld() {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const eq = await new THREE.TextureLoader(manager).loadAsync('a/night_env.png');
+  const eq = await new THREE.TextureLoader(manager).loadAsync('b/night_env.png' + AV);
   eq.mapping = THREE.EquirectangularReflectionMapping; eq.colorSpace = THREE.SRGBColorSpace;
   const env = pmrem.fromEquirectangular(eq).texture; eq.dispose();
   scene.environment = env;
+  ui.games3d = makeGames({ env, sfx: ui.sfx, isTouch });
 
-  const parts = await Promise.all([loadModel('a/env.json', '載入街道', 6e6), loadModel('a/stalls.json', '載入街道', 12e6), loadModel('a/rides.json', '載入街道', 3e6)]);
+  const parts = await Promise.all([loadModel('b/env.json' + AV, '載入街道', 6e6), loadModel('b/stalls.json' + AV, '載入街道', 12e6), loadModel('b/rides.json' + AV, '載入街道', 3e6)]);
   const root = new THREE.Group(); root.add(parts[0].scene, parts[1].scene, parts[2].scene);
   root.updateMatrixWorld(true);
   // 收集具名空物件
@@ -159,7 +178,15 @@ async function loadWorld() {
   const keep = new Set();
   root.traverse(o => {
     if (/^Lantern/.test(o.name) && !o.isMesh) { lanterns.push({ g: o, ph: Math.random() * 6 }); o.traverse(c => keep.add(c)); }
-    if (o.isMesh && /^(Sign|Price|HSign|VSign)_/.test(o.name)) { signMeshes.push(o); keep.add(o); }
+    if (/^(Sign|Price|HSign|VSign)_/.test(o.name)) {
+      if (o.isMesh) { o.userData.signKey = o.name; signMeshes.push(o); keep.add(o); }
+      else if (o.userData && o.userData.sw) {
+        // 壓縮後網格被合併，依節點與尺寸重建招牌平面
+        const geo = new THREE.PlaneGeometry(o.userData.sw, o.userData.sh); geo.rotateX(-Math.PI / 2);
+        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#111' }));
+        m.userData.signKey = o.name; m.userData.nativeUV = true; o.add(m); signMeshes.push(m); keep.add(m);
+      }
+    }
     if (o.isMesh && /^Water_goldfish/.test(o.name)) { water = o; keep.add(o); }
   });
   // 動畫節點：各自在自己的座標系合併
@@ -169,8 +196,24 @@ async function loadWorld() {
   for (const a of anim) { mergeStatic(a, keep, new Set(anim.filter(x => x !== a))); }
   const calls = mergeStatic(root, keep, skip);
   console.log('merged draw calls', calls);
+  root.traverse(o => {
+    if (!o.isMesh || keep.has(o)) return;
+    const m = o.material;
+    if (m && (m.name === 'SIGN' || /^SIGN__/.test(m.name))) o.visible = false;
+    if (m && m.transparent && Math.abs(m.opacity - 0.82) < 0.02 && m.color && m.color.b > m.color.r * 2) o.visible = false; // 舊水面
+  });
+  if (!water && P.Pool_goldfish) {
+    const pp = (Array.isArray(P.Pool_goldfish) ? P.Pool_goldfish[0] : P.Pool_goldfish).pos;
+    const fwd = P.Front_goldfish.pos.clone().sub(pp); fwd.y = 0; fwd.normalize();
+    const geo = new THREE.PlaneGeometry(3.38, 1.58); geo.rotateX(-Math.PI / 2);
+    water = new THREE.Mesh(geo, new THREE.MeshBasicMaterial());
+    water.position.copy(pp); water.position.y += 0.006;
+    water.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), fwd);
+    scene.add(water);
+  }
   scene.add(root);
   setupRides(root);
+  buildPusherMachine();
   makeSigns();
   makeWater();
   makeLights();
@@ -200,7 +243,16 @@ function mergeStatic(root, keep, skip = new Set()) {
         const idx = g.index.array.slice(s.start, s.start + s.count);
         sub.setIndex(new THREE.BufferAttribute(idx, 1));
       }
-      const c = sub.clone(); c.applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld));
+      const c = sub.clone();
+      for (const k of ['position', 'normal', 'uv']) {
+        const a = c.attributes[k]; if (!a) continue;
+        if (!(a.array instanceof Float32Array) || a.normalized || a.isInterleavedBufferAttribute) {
+          const f = new Float32Array(a.count * a.itemSize);
+          for (let q = 0; q < a.count; q++) for (let d = 0; d < a.itemSize; d++) f[q * a.itemSize + d] = a.getComponent ? a.getComponent(q, d) : [a.getX(q), a.getY(q), a.getZ(q)][d];
+          c.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize));
+        }
+      }
+      c.applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld));
       for (const k of Object.keys(c.attributes)) if (!['position', 'normal', 'uv'].includes(k)) c.deleteAttribute(k);
       if (!c.attributes.uv) c.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(c.attributes.position.count * 2), 2));
       if (!c.attributes.normal) c.computeVertexNormals();
@@ -265,29 +317,36 @@ function signMat(tex, k = 1.0) {
   const m = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
   m.color.setScalar(k); return m;
 }
-function planarUV(g) {
-  // Blender 平面（XY）匯出後在 glTF 的 XZ 平面：u 沿 x，v 沿 -z
-  g.computeBoundingBox(); const b = g.boundingBox, p = g.attributes.position;
-  const rx = b.max.x - b.min.x || 1, rz = b.max.z - b.min.z || 1, ry = b.max.y - b.min.y || 1;
+function planarUV(mesh) {
+  const g = mesh.geometry; mesh.updateMatrixWorld(true);
+  const p = g.attributes.position, nAttr = g.attributes.normal, mw = mesh.matrixWorld;
+  const nm = new THREE.Matrix3().getNormalMatrix(mw);
+  const n = new THREE.Vector3();
+  if (nAttr) { for (let i = 0; i < nAttr.count; i++) n.add(new THREE.Vector3(nAttr.getX(i), nAttr.getY(i), nAttr.getZ(i))); n.applyMatrix3(nm); }
+  if (n.lengthSq() < 1e-6) n.set(0, 0, 1);
+  n.normalize();
+  const up = new THREE.Vector3(0, 1, 0);
+  if (Math.abs(n.dot(up)) > 0.9) up.set(0, 0, -1);
+  const uAx = new THREE.Vector3().crossVectors(up, n).normalize();
+  const vAx = new THREE.Vector3().crossVectors(n, uAx).normalize();
+  const w = new THREE.Vector3(); const us = [], vs = [];
+  for (let i = 0; i < p.count; i++) { w.set(p.getX(i), p.getY(i), p.getZ(i)).applyMatrix4(mw); us.push(w.dot(uAx)); vs.push(w.dot(vAx)); }
+  const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
   const uv = new Float32Array(p.count * 2);
-  const useY = rz < ry * 0.1; // 少數情況平面落在 XY
-  for (let i = 0; i < p.count; i++) {
-    uv[i * 2] = (p.getX(i) - b.min.x) / rx;
-    uv[i * 2 + 1] = useY ? (p.getY(i) - b.min.y) / ry : (b.max.z - p.getZ(i)) / rz;
-  }
+  for (let i = 0; i < p.count; i++) { uv[i * 2] = (us[i] - u0) / ((u1 - u0) || 1); uv[i * 2 + 1] = (vs[i] - v0) / ((v1 - v0) || 1); }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 function makeSigns() {
   let hi = 0;
   for (const m of signMeshes) {
-    const n = m.name;
+    const n = m.userData.signKey || m.name;
     let tex = null, k = 1.25;
     if (n.startsWith('Sign_arch')) tex = neonSign('月光夜市', '#2a0808', '#fff1ec', '#ff4a3a');
     else if (n.startsWith('Sign_ferris')) tex = neonSign('摩天輪', '#06121e', '#d8f4ff', '#22c7ff');
     else if (n.startsWith('Sign_cups')) tex = neonSign('旋轉咖啡杯', '#1e061a', '#ffd6f0', '#ff3fb4');
     else if (n.startsWith('Sign_busker')) tex = neonSign('街頭表演', '#1e1206', '#fff0c8', '#ffb000');
+    else if (n.startsWith('Sign_') && STALLS.find(x => x.id === n.slice(5))) { const s = STALLS.find(x => x.id === n.slice(5)); tex = neonSign(s.name, ...s.sign); }
     else if (n.startsWith('Sign_fill')) { const kind = n.split('_')[2]; const nm = FILL_NAMES[kind] || '小攤'; tex = neonSign(nm, ...pick(NEON)); }
-    else if (n.startsWith('Sign_')) { const id = n.slice(5); const s = STALLS.find(x => x.id === id); if (s) tex = neonSign(s.name, ...s.sign); }
     else if (n.startsWith('Price_')) {
       const id = n.slice(6); const s = STALLS.find(x => x.id === id);
       if (s) tex = priceBoard(s.type === 'food' ? `${s.item}  $${s.price}` : `一次 $${s.price}`, s.type === 'food' ? '現點現做' : '獎金現場發');
@@ -295,14 +354,14 @@ function makeSigns() {
       k = 0.75;
     }
     else if (n.startsWith('HSign_')) { tex = neonSign(SHOP_NAMES[hi++ % SHOP_NAMES.length], '#f4efe4', '#9a1b1b', '#ffffff'); k = 0.6; }
-    else if (n.startsWith('VSign_')) { const txt = n.split('_').slice(2).join('').replace(/\d+$/, '') || '旅社'; const c = pick(NEON); tex = vertSign(txt, '#120a18', c[2]); k = 1.2; }
+    else if (n.startsWith('VSign_')) { const txt = (n.split('_')[2] || '').replace(/\d+$/, '') || '旅社'; const c = pick(NEON); tex = vertSign(txt, '#120a18', c[2]); k = 1.2; }
     if (!tex) continue;
-    planarUV(m.geometry);
+    if (!m.userData.nativeUV) planarUV(m);
     // Blender 平面轉過來後 UV 需水平翻轉的情形
     tex.wrapS = THREE.RepeatWrapping; tex.repeat.x = 1;
     m.material = signMat(tex, k);
   }
-  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
+  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演推幣機現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
   Promise.all([document.fonts.load(`900 80px "Noto Serif TC"`, allText), document.fonts.load(`700 40px "LXGW WenKai TC"`, allText)]).then(() => redraws.forEach(f => f())).catch(() => { });
 }
 
@@ -321,8 +380,9 @@ function makeWater() {
   const nt = new THREE.CanvasTexture(nc); nt.wrapS = nt.wrapT = THREE.RepeatWrapping; nt.repeat.set(3, 1.5);
   water.material = new THREE.MeshPhysicalMaterial({ color: '#1d6fb5', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.62, normalMap: nt, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.6, depthWrite: false });
   water.userData.nt = nt;
-  const wp = new THREE.Vector3(); water.getWorldPosition(wp);
-  const q = new THREE.Quaternion(); water.getWorldQuaternion(q);
+  const wp = (P.Pool_goldfish && !Array.isArray(P.Pool_goldfish) ? P.Pool_goldfish.pos : (P.Pool_goldfish ? P.Pool_goldfish[0].pos : new THREE.Vector3())).clone();
+  const fwd = P.Front_goldfish.pos.clone().sub(wp); fwd.y = 0; fwd.normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), fwd);
   const fishGeo = new THREE.SphereGeometry(0.05, 12, 8); fishGeo.scale(0.45, 0.35, 1);
   const tailGeo = new THREE.ConeGeometry(0.035, 0.06, 8); tailGeo.rotateX(-Math.PI / 2); tailGeo.translate(0, 0, -0.065); tailGeo.scale(1, 0.25, 1);
   const cols = ['#ff6a1f', '#ff3a2c', '#ff8a2a', '#1e1a1a', '#f4ede2', '#ffd23a'];
@@ -401,7 +461,7 @@ function prepChar(g) {
 }
 async function loadChars(names, label) {
   await Promise.all(names.map(async n => {
-    try { const g = await loadModel(`a/char_${n}.json`, label, 3e6); prepChar(g); CHAR[n] = g; }
+    try { const g = await loadModel(`b/char_${n}.json${AV}`, label, 3e6); prepChar(g); CHAR[n] = g; }
     catch (e) { console.warn('人物載入失敗，略過', n, e); }
   }));
 }
@@ -461,6 +521,28 @@ function pickTarget(n) {
   else { n.stall = null; n.tx = rand(-2.3, 2.3); n.tz = rand(-31, 28); }
 }
 
+
+
+/* ---------------- 街上的推幣機台 ---------------- */
+function buildPusherMachine() {
+  const f = P.Front_fill4_acc, b = P.Boss_fill4_acc; if (!f || !b) return;
+  const dir = b.pos.clone().sub(f.pos); dir.y = 0; dir.normalize();
+  const g = new THREE.Group(); g.position.copy(f.pos).addScaledVector(dir, 0.75); g.rotation.y = Math.atan2(-dir.x, -dir.z); scene.add(g);
+  const red = new THREE.MeshStandardMaterial({ color: '#c3202e', roughness: 0.3, metalness: 0.3 });
+  const chrome = new THREE.MeshStandardMaterial({ color: '#e6e9ee', metalness: 1, roughness: 0.2 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.05, 0.75), red); body.position.y = 0.525; g.add(body);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.6, 0.7), new THREE.MeshPhysicalMaterial({ color: '#cfe8ff', roughness: 0.02, transparent: true, opacity: 0.18, depthWrite: false })); glass.position.y = 1.35; g.add(glass);
+  for (const x of [-0.45, 0.45]) for (const z of [-0.35, 0.35]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.62, 0.04), chrome); p.position.set(x, 1.35, z); g.add(p); }
+  const coinM = new THREE.MeshStandardMaterial({ color: '#f2c14e', metalness: 1, roughness: 0.3 });
+  const cg = new THREE.CylinderGeometry(0.035, 0.035, 0.008, 16);
+  for (let i = 0; i < 70; i++) { const c = new THREE.Mesh(cg, coinM); c.position.set(rand(-0.4, 0.4), 1.06 + Math.random() * 0.04, rand(-0.3, 0.3)); c.rotation.set(rand(-0.2, 0.2), rand(0, 6), rand(-0.2, 0.2)); g.add(c); }
+  const topBox = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.28, 0.75), red); topBox.position.y = 1.79; g.add(topBox);
+  const signT = neonSign('推幣機', '#14060a', '#ffe0d8', '#ff3a2a', 512, 160);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.26), signMat(signT, 1.4)); sign.position.set(0, 1.79, 0.38); g.add(sign);
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.18), new THREE.MeshStandardMaterial({ color: '#2a1a08', emissive: '#ffb000', emissiveIntensity: 0.6 })); tray.position.set(0, 0.6, 0.42); g.add(tray);
+  for (let k = 0; k < 8; k++) { const c = ['#ff3fb4', '#3fd0ff', '#ffd23a'][k % 3]; const bl = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 3 })); bl.position.set(-0.47, 1.1 + k * 0.1, 0.38); g.add(bl); const br = bl.clone(); br.position.x = 0.47; g.add(br); }
+  const l = new THREE.PointLight('#ffcf8a', 1.2, 4, 2); l.position.set(0, 1.6, 0.6); g.add(l);
+}
 
 /* ---------------- 遊樂設施與街頭藝人 ---------------- */
 export const RIDES = [
@@ -657,7 +739,16 @@ const STREET = { xHalf: 2.7, zMin: -33, zMax: 33 };
 function tick() {
   requestAnimationFrame(tick);
   const dt = Math.min(clock.getDelta(), 0.05); T += dt;
-  if (ui.panel === 'game') { ui.mgTick(dt); return; }
+  if (ui.panel === 'game') {
+    ui.mgTick(dt);
+    const g = ui.game3d();
+    if (g) {
+      if (g.camera.aspect !== camera.aspect) { g.camera.aspect = camera.aspect; g.camera.updateProjectionMatrix(); }
+      if (HIGH) { renderPass.scene = g.scene; renderPass.camera = g.camera; composer.render(); renderPass.scene = scene; renderPass.camera = camera; }
+      else renderer.render(g.scene, g.camera);
+    }
+    return;
+  }
   updateRides(dt);
   if (ui.started) buskerMusic(dt);
   if (waveT > 0) { waveT -= dt; if (waveT <= 0 && busker) play(busker, 'Idle', 0.4); }
@@ -717,8 +808,7 @@ function tick() {
   if (water && water.userData.nt) { water.userData.nt.offset.x = T * 0.02; water.userData.nt.offset.y = T * 0.013; }
   for (const f of tubFish) {
     f.a += f.sp * dt; const lx = f.cx + Math.cos(f.a) * f.r, ly = Math.sin(f.a) * f.r * 0.55;
-    tmp.set(lx, ly, -0.09).applyQuaternion(f.q).add(f.base); f.f.position.copy(tmp);
-    f.f.rotation.y = Math.atan2(-Math.sin(f.a) * f.sp, Math.cos(f.a) * f.sp) + (f.sp > 0 ? 0 : Math.PI);
+    tmp.set(lx, -0.09, ly).applyQuaternion(f.q).add(f.base); f.f.position.copy(tmp);
     f.f.lookAt(tmp.clone().add(new THREE.Vector3(-Math.sin(f.a) * Math.sign(f.sp), 0, Math.cos(f.a) * Math.sign(f.sp) * 0.55).applyQuaternion(f.q)));
     f.tail.rotation.y = Math.sin(T * 12 + f.a * 3) * 0.5;
   }
@@ -772,5 +862,5 @@ async function boot() {
   }
   tick();
 }
-window.__nm = { P, scene, camera, player, renderer, bosses, npcs, R, startRide, get riding() { return riding; } };
+window.__nm = { P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
 boot();
