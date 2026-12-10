@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as BGU from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { STALLS, FOODS, FILL_NAMES, SHOP_NAMES, initUI, ui } from './ui.js';
 import { makeGames } from './games3d.js';
 
@@ -98,7 +99,7 @@ function makeGLB(json, bin) {
 }
 // 下載進度（位元組）
 const prog = { loaded: 0, total: 0 };
-const AV = '?v=20261210l'; // 資產版本，更新模型時改這裡
+const AV = '?v=20261210n'; // 資產版本，更新模型時改這裡
 function showProgress(label) {
   const p = prog.total ? prog.loaded / prog.total : 0;
   bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
@@ -260,7 +261,7 @@ function processRoot(root) {
   });
   // 動畫節點：各自在自己的座標系合併
   const anim = [];
-  root.traverse(o => { if (/^(Cup_\d|CupsRotor|FerrisRotor|GondolaTpl|CarouselRotor|Horse_\d+$)/.test(o.name) && !o.isMesh) anim.push(o); });
+  root.traverse(o => { if (/^(Cup_\d|CupsRotor|FerrisRotor|GondolaTpl|CarouselRotor|Horse_\d+$|PirateSwing)/.test(o.name) && !o.isMesh) anim.push(o); });
   const skip = new Set(anim);
   for (const a of anim) { mergeStatic(a, keep, new Set(anim.filter(x => x !== a))); }
   const calls = mergeStatic(root, keep, skip);
@@ -494,6 +495,8 @@ function makeSigns(list = signMeshes) {
     else if (n.startsWith('Sign_ferris')) tex = neonSign('摩天輪', '#06121e', '#d8f4ff', '#22c7ff');
     else if (n.startsWith('Sign_cups')) tex = neonSign('旋轉咖啡杯', '#1e061a', '#ffd6f0', '#ff3fb4');
     else if (n.startsWith('Sign_carousel')) tex = neonSign('旋轉木馬', '#1a0a20', '#fff0d0', '#ffb000');
+    else if (n.startsWith('Sign_pirate')) tex = neonSign('海盜船', '#1a0606', '#ffe0d0', '#ff3a2a');
+    else if (n.startsWith('Sign_train')) tex = neonSign('高架小火車', '#06121e', '#d8f4ff', '#3fd0ff');
     else if (n.startsWith('Sign_busker')) tex = neonSign('街頭表演', '#1e1206', '#fff0c8', '#ffb000');
     else if (n.startsWith('Sign_') && STALLS.find(x => x.id === n.slice(5))) { const s = STALLS.find(x => x.id === n.slice(5)); tex = neonSign(s.name, ...s.sign); }
     else if (n.startsWith('Sign_fill')) { const kind = n.split('_')[2]; const nm = FILL_NAMES[kind] || '小攤'; tex = neonSign(nm, ...pick(NEON)); }
@@ -511,7 +514,7 @@ function makeSigns(list = signMeshes) {
     tex.wrapS = THREE.RepeatWrapping; tex.repeat.x = 1;
     m.material = signMat(tex, k);
   }
-  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演推幣機旋轉木馬雜耍魔術雞蛋糕阿嬤豆花老滷味蚵仔麵線九宮格彈珠台夾娃娃機現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
+  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演推幣機旋轉木馬海盜船高架小火車雜耍魔術雞蛋糕阿嬤豆花老滷味蚵仔麵線九宮格彈珠台夾娃娃機現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
   Promise.all([document.fonts.load(`900 80px "Noto Serif TC"`, allText), document.fonts.load(`700 40px "LXGW WenKai TC"`, allText)]).then(() => redraws.forEach(f => f())).catch(() => { });
 }
 
@@ -677,7 +680,7 @@ function addWalkers(count) {
 const fronts = () => Object.keys(P).filter(k => /^Front_/.test(k) && !Array.isArray(P[k])).map(k => P[k].pos);
 function pickTarget(n) {
   if (Math.random() < 0.4) { const f = pick(fronts()); n.stall = f; n.tx = f.x * 0.75; n.tz = f.z + rand(-0.8, 0.8); }
-  else if (ridesReady && Math.random() < 0.3) { n.stall = null; const p = pick([[0, -42.5], [2.5, -42.3], [-1, -52], [-1, -60.4], [-9, -45], [3, -40.8], [-2, -60.2]]); n.tx = p[0] + rand(-1, 1); n.tz = p[1] + rand(-1, 1); }
+  else if (ridesReady && Math.random() < 0.3) { n.stall = null; const p = pick([[0, -42.5], [2.5, -42.3], [-1, -52], [-1, -60.4], [-9, -45], [3, -40.8], [-2, -60.2], [-3, -67.5], [5, -70], [8, -76], [-9, -78]]); n.tx = p[0] + rand(-1, 1); n.tz = p[1] + rand(-1, 1); }
   else { n.stall = null; n.tx = rand(-2.3, 2.3); n.tz = rand(-31, 28); }
 }
 
@@ -746,10 +749,12 @@ export const RIDES = [
   { id: 'cups', name: '旋轉咖啡杯', type: 'ride', price: 30, says: '轉盤中間可以自己轉，小心頭暈！', item: '咖啡杯一回' },
   { id: 'busker', name: '街頭表演', type: 'tip', price: 10, says: '謝謝大家來聽歌！', item: '打賞' },
   { id: 'carousel', name: '旋轉木馬', type: 'ride', price: 30, says: '挑一匹喜歡的馬，坐好囉！', item: '木馬一回' },
+  { id: 'pirate', name: '海盜船', type: 'ride', price: 40, says: '抓緊扶手，越盪越高喔！', item: '海盜船一回' },
+  { id: 'train', name: '高架小火車', type: 'ride', price: 30, says: '從樓梯上月台，繞廣場一圈！', item: '小火車一圈' },
   { id: 'juggler', name: '雜耍表演', type: 'tip', price: 10, says: '看我三顆球不落地！', item: '打賞' },
   { id: 'magician', name: '街頭魔術', type: 'tip', price: 10, says: '注意看，帽子裡有東西喔～', item: '打賞' },
 ];
-const R = { rotor: null, gondolas: [], pivots: [], cupsRotor: null, cups: [], ferrisAng: 0, carRotor: null, horses: [] };
+const R = { rotor: null, gondolas: [], pivots: [], cupsRotor: null, cups: [], ferrisAng: 0, carRotor: null, horses: [], swing: null, swingAng: 0, swingT: 0, train: null };
 let riding = null; // {kind, t, idx, total}
 const colliders = []; // {x,z,r}
 function setupRides(root) {
@@ -759,6 +764,7 @@ function setupRides(root) {
     if (/^Cup_\d/.test(o.name) && !o.isMesh) R.cups.push(o);
     if (/^GondolaPivot_\d+/.test(o.name)) R.pivots.push(o);
     if (o.name === 'CarouselRotor') R.carRotor = o;
+    if (o.name === 'PirateSwing') R.swing = o;
     if (/^Horse_\d+$/.test(o.name)) R.horses.push(o);
   });
   R.horses.forEach(h => { h.userData.baseY = h.position.y; });
@@ -783,6 +789,13 @@ function setupRides(root) {
   if (R.rotor) { const v = new THREE.Vector3(); R.rotor.getWorldPosition(v); for (let k = -2; k <= 2; k++) colliders.push({ x: v.x + k * 1.8, z: v.z + 1.4, r: 1.6 }); }
   if (b) colliders.push({ x: b.pos.x, z: b.pos.z, r: 2.3 });
   if (R.carRotor) { const v = new THREE.Vector3(); R.carRotor.getWorldPosition(v); colliders.push({ x: v.x, z: v.z, r: 5.1 }); }
+  if (R.swing) {
+    const v = new THREE.Vector3(); R.swing.getWorldPosition(v); colliders.push({ x: v.x, z: v.z, r: 4.3 });
+    R.seat = new THREE.Object3D(); R.seat.position.set(2.0, -4.95, 0); R.swing.add(R.seat);
+  }
+  if (P.RideLight_pirate) { add(P.RideLight_pirate.pos, '#ffcf9a', 14, 16); add(P.RideLight_pirate.pos.clone().add(new THREE.Vector3(0, 2, -5)), '#ff9a6a', 8, 14); }
+  if (P.RideLight_train) add(P.RideLight_train.pos, '#cfe6ff', 5, 10);
+  buildTrain();
   if (P.RideLight_carousel) add(P.RideLight_carousel.pos, '#ffd8a8', 10, 14);
 }
 function updateRides(dt) {
@@ -792,6 +805,13 @@ function updateRides(dt) {
     R.rotor.updateMatrixWorld(true);
     R.pivots.forEach((pv, i) => { const g = R.gondolas[i]; if (!g) return; pv.getWorldPosition(g.position); g.rotation.z = Math.sin(T * 0.8 + i) * 0.03; });
   }
+  if (R.swing) {
+    let A;
+    if (riding && riding.kind === 'pirate') { const k = riding.t; A = k < 12 ? 1.05 * k / 12 : k < 24 ? 1.05 : Math.max(0, 1.05 * (1 - (k - 24) / 10)); }
+    else { R.swingT += dt; A = 0.9 * (0.5 - 0.5 * Math.cos(R.swingT * TAU / 30)); }
+    R.swingAng += dt * 1.15; R.swing.rotation.z = Math.sin(R.swingAng) * A;
+  }
+  if (R.train) updateTrain(dt);
   if (R.carRotor) {
     R.carRotor.rotation.y += dt * 0.45;
     R.horses.forEach((h, i) => { h.position.y = h.userData.baseY + Math.sin(T * 1.8 + i * 1.3) * 0.16; });
@@ -815,6 +835,12 @@ function startRide(kind) {
     riding = { kind, idx: best, t: 0, total: 60, back: { x: player.x, z: player.z, yaw: player.yaw } };
     R.gondolas[best].visible = false; player.pitch = 0.12; player.yaw = Math.PI;
     ui.toast('車廂慢慢升起來了，拖曳畫面可以四處看。');
+  } else if (kind === 'pirate' && R.swing) {
+    riding = { kind, t: 0, total: 35, back: { x: player.x, z: player.z, yaw: player.yaw } };
+    player.yaw = Math.PI / 2; player.pitch = 0.05; ui.toast('坐到船尾最高的位置了，抓緊囉！');
+  } else if (kind === 'train' && R.train) {
+    riding = { kind, t: 0, total: TRAIN_LOOP / TRAIN_SPEED + 2, back: { x: player.x, z: player.z, yaw: player.yaw }, lastYaw: R.train.cars[0].rotation.y };
+    player.yaw = R.train.cars[0].rotation.y; player.pitch = 0.12; R.train.cars[0].visible = false; ui.toast('小火車出發囉，看看底下的夜市！');
   } else if (kind === 'carousel' && R.horses.length) {
     riding = { kind, idx: (Math.random() * R.horses.length) | 0, t: 0, total: 35, back: { x: player.x, z: player.z, yaw: player.yaw } };
     player.pitch = 0.05; ui.toast('木馬開始轉了，音樂響起來囉！');
@@ -827,6 +853,7 @@ function startRide(kind) {
 function endRide() {
   if (!riding) return;
   if (riding.kind === 'ferris' && R.gondolas[riding.idx]) R.gondolas[riding.idx].visible = true;
+  if (riding.kind === 'train' && R.train) R.train.cars[0].visible = true;
   const b = riding.back; player.x = b.x; player.z = b.z; player.yaw = b.yaw; player.pitch = 0.02;
   riding = null; rideBtn.hidden = true; ui.setRiding(false);
 }
@@ -836,6 +863,11 @@ function rideCamera(dt) {
   if (riding.kind === 'ferris') {
     const g = R.gondolas[riding.idx]; rideCam.copy(g.position); rideCam.y -= 0.9; rideCam.z += 1.1;
     camera.position.copy(rideCam);
+  } else if (riding.kind === 'pirate') {
+    R.seat.getWorldPosition(rideCam); camera.position.copy(rideCam);
+  } else if (riding.kind === 'train') {
+    const c = R.train.cars[0]; rideCam.copy(c.position); rideCam.y += 1.0; camera.position.copy(rideCam);
+    let dy = c.rotation.y - riding.lastYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); player.yaw += dy; riding.lastYaw = c.rotation.y;
   } else if (riding.kind === 'carousel') {
     const h = R.horses[riding.idx]; h.getWorldPosition(rideCam); rideCam.y += 0.85;
     camera.position.copy(rideCam); player.yaw += dt * 0.45;
@@ -914,7 +946,7 @@ function pushOut(x, z) {
   return [x, z];
 }
 function clampWalk(x, z) {
-  z = clamp(z, !stallsBReady ? 0.5 : ridesReady ? -63 : -38.6, 33);
+  z = clamp(z, !stallsBReady ? 0.5 : ridesReady ? -81 : -38.6, 33);
   if (!stallsBReady && z <= 0.55 && T - gateToastAt > 6 && ui.started) { gateToastAt = T; ui.toast('後半段的攤位還在擺攤中（載入中），馬上就好！'); }
   if (!ridesReady && z <= -38.55 && T - gateToastAt > 6 && ui.started) {
     gateToastAt = T;
@@ -923,6 +955,56 @@ function clampWalk(x, z) {
   const half = z < -40.5 ? 12 : (z < -38.5 ? 6 : STREET.xHalf);
   x = clamp(x, -half, half);
   return pushOut(x, z);
+}
+
+
+/* ---------------- 高架小火車 ---------------- */
+const TR = { x0: -11.5, x1: 12.2, y0: 47.5, y1: 80.0, r: 3.0, h: 5.2 };
+const TRAIN_SPEED = 3.2;
+let TRAIN_PTS = [], TRAIN_CUM = [], TRAIN_LOOP = 0;
+(function trainPath() {
+  const { x0, x1, y0, y1, r } = TR, pts = [];
+  const segs = [[[x0 + r, y0], [x1 - r, y0]], [[x1, y0 + r], [x1, y1 - r]], [[x1 - r, y1], [x0 + r, y1]], [[x0, y1 - r], [x0, y0 + r]]];
+  const corners = [[x1 - r, y0 + r, -Math.PI / 2], [x1 - r, y1 - r, 0], [x0 + r, y1 - r, Math.PI / 2], [x0 + r, y0 + r, Math.PI]];
+  for (let k = 0; k < 4; k++) {
+    const [[ax, ay], [bx, by]] = segs[k];
+    for (let i = 0; i < 20; i++) { const t = i / 20; pts.push([ax + (bx - ax) * t, ay + (by - ay) * t]); }
+    const [cx, cy, a0] = corners[k];
+    for (let i = 0; i < 10; i++) { const a = a0 + (i / 10) * Math.PI / 2; pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); }
+  }
+  TRAIN_PTS = pts.map(([x, y]) => new THREE.Vector3(x, TR.h + 0.15, -y)); // Blender y → three -z
+  let L = 0; TRAIN_CUM = [0];
+  for (let i = 0; i < TRAIN_PTS.length; i++) { L += TRAIN_PTS[i].distanceTo(TRAIN_PTS[(i + 1) % TRAIN_PTS.length]); TRAIN_CUM.push(L); }
+  TRAIN_LOOP = L;
+})();
+function trainAt(s, out) {
+  s = ((s % TRAIN_LOOP) + TRAIN_LOOP) % TRAIN_LOOP;
+  let i = 0; while (TRAIN_CUM[i + 1] < s) i++;
+  const a = TRAIN_PTS[i], b = TRAIN_PTS[(i + 1) % TRAIN_PTS.length], k = (s - TRAIN_CUM[i]) / (TRAIN_CUM[i + 1] - TRAIN_CUM[i]);
+  out.lerpVectors(a, b, k);
+  return Math.atan2(-(b.x - a.x), -(b.z - a.z));
+}
+function buildTrain() {
+  if (R.train) return;
+  const cols = ['#c62a3a', '#2a6ad8', '#e8a020', '#2a9a5a'];
+  const cars = [];
+  for (let i = 0; i < 4; i++) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new RoundedBoxGeometry(1.0, 0.75, 1.9, 3, 0.12), new THREE.MeshStandardMaterial({ color: cols[i], roughness: 0.35, metalness: 0.2 }));
+    body.position.y = 0.45; g.add(body);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.28, 1.5), new THREE.MeshStandardMaterial({ color: '#1a2230', roughness: 0.1, metalness: 0.4, emissive: '#ffcf8a', emissiveIntensity: 0.25 }));
+    win.position.y = 0.62; g.add(win);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 2.0), new THREE.MeshStandardMaterial({ color: '#f6ead2', roughness: 0.5 })); roof.position.y = 0.9; g.add(roof);
+    if (i === 0) { const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), new THREE.MeshStandardMaterial({ color: '#fff2c4', emissive: '#ffd27a', emissiveIntensity: 3 })); lamp.position.set(0, 0.5, -0.98); g.add(lamp); }
+    for (const z of [-0.6, 0.6]) for (const x of [-0.42, 0.42]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12), new THREE.MeshStandardMaterial({ color: '#222', metalness: 0.6 })); w.rotation.z = Math.PI / 2; w.position.set(x, 0.05, z); g.add(w); }
+    scene.add(g); cars.push(g);
+  }
+  R.train = { cars, s: 0 };
+}
+const _tp = new THREE.Vector3();
+function updateTrain(dt) {
+  const T_ = R.train; T_.s += dt * TRAIN_SPEED;
+  T_.cars.forEach((c, i) => { const yaw = trainAt(T_.s - i * 2.15, _tp); c.position.copy(_tp); c.rotation.y = yaw; });
 }
 
 /* ---------------- 雜耍與魔術 ---------------- */
@@ -1183,7 +1265,7 @@ function startFireworks() {
 }
 const FW_COLORS = ['#ff4a4a', '#ffd23a', '#4ad8ff', '#7aff6a', '#ff6ad8', '#ffffff', '#ff9a3a', '#b07aff'];
 function launchRocket() {
-  const x = rand(-14, 14), z = rand(-75, -55), h = rand(24, 38);
+  const x = rand(-14, 14), z = rand(-104, -90), h = rand(26, 40);
   const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: fwTexture(), color: '#ffe8b0', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
   m.scale.setScalar(0.8); m.position.set(x, 0, z); scene.add(m);
   FW.rockets.push({ m, h, v: rand(18, 24) });
@@ -1339,7 +1421,7 @@ function tick() {
         let vx = dx / d * n.sp, vz = dz / d * n.sp;
         const px = n.x - player.x, pz = n.z - player.z, pd = Math.hypot(px, pz); if (pd < 1.2) { vx += px / pd * 1.4; vz += pz / pd * 1.4; }
         for (const o of npcs) { if (o === n) continue; const ox = n.x - o.x, oz = n.z - o.z, od = ox * ox + oz * oz; if (od < 0.6 && od > 1e-4) { const k = 1 / Math.sqrt(od); vx += ox * k * 0.5; vz += oz * k * 0.5; } }
-        const nz = clamp(n.z + vz * dt, ridesReady ? -61 : -37, 30), half = nz < -40.5 ? 11 : 3.0;
+        const nz = clamp(n.z + vz * dt, ridesReady ? -79 : -37, 30), half = nz < -40.5 ? 11 : 3.0;
         [n.x, n.z] = pushOut(clamp(n.x + vx * dt, -half, half), nz);
         ch.o.rotation.y = lerpAngle(ch.o.rotation.y, Math.atan2(vx, vz), dt * 5);
       }
@@ -1427,5 +1509,5 @@ async function boot() {
   }
   tick();
 }
-window.__nm = { fireworks: () => startFireworks(), FW, burstAt: (x, y, z) => burst(new THREE.Vector3(x, y, z)), get stallsBReady() { return stallsBReady; }, get ridesReady() { return ridesReady; }, get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
+window.__nm = { fireworks: () => startFireworks(), FW, burstAt: (x, y, z) => burst(new THREE.Vector3(x, y, z)), get stallsBReady() { return stallsBReady; }, get ridesReady() { return ridesReady; }, get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, endRide, open: id => ui.interact(id), get riding() { return riding; } };
 boot();
