@@ -33,7 +33,7 @@ try {
   if (/swiftshader|llvmpipe|software|softpipe|basic render/i.test(gpu) && !QSAVED) { Q = 'min'; autoMin = true; }
 } catch (e) { }
 const HIGH = Q === 'high', LITE = Q !== 'high', MIN = Q === 'min';
-const A = LITE ? 'm/' : 'b/'; // 資產包：輕量版貼圖減半、人物減面
+const A = LITE ? 'm2/' : 'b2/'; // 資產包：輕量版貼圖減半、人物減面（貼圖依內容雜湊共用）
 let FALLBACK = false; try { FALLBACK = sessionStorage.getItem('nm_fallback') === '1'; } catch (e) { }
 renderer.setPixelRatio(HIGH ? Math.min(devicePixelRatio, 2) : MIN ? 0.6 : Math.min(devicePixelRatio, 1));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -65,6 +65,17 @@ addEventListener('resize', resize);
 const manager = new THREE.LoadingManager();
 const bar = $('#loadBar'), loadTxt = $('#loadTxt');
 const gltfLoader = new GLTFLoader(manager);
+gltfLoader.register(parser => ({
+  name: 'SAFE_TEXTURE',
+  loadTexture(textureIndex) {
+    const json = parser.json, def = json.textures[textureIndex];
+    if (def.extensions && Object.keys(def.extensions).length) return null;
+    const src = json.images[def.source];
+    let loader = parser.textureLoader;
+    if (src && src.uri) { const h = parser.options.manager.getHandler(src.uri); if (h) loader = h; }
+    return parser.loadTextureImage(textureIndex, def.source, loader).catch(() => { console.warn('貼圖載入失敗，已略過', src && src.uri); return null; });
+  },
+}));
 const CHAR_NAMES = ['uncle', 'auntie', 'youngm', 'youngf', 'midm', 'sportf', 'grandma', 'studentm', 'greenm', 'yellowf', 'kid'];
 function b64ToBytes(b64) {
   const bin = atob(b64), n = bin.length, out = new Uint8Array(n);
@@ -87,7 +98,7 @@ function makeGLB(json, bin) {
 }
 // 下載進度（位元組）
 const prog = { loaded: 0, total: 0 };
-const AV = '?v=20261210h'; // 資產版本，更新模型時改這裡
+const AV = '?v=20261210j'; // 資產版本，更新模型時改這裡
 function showProgress(label) {
   const p = prog.total ? prog.loaded / prog.total : 0;
   bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
@@ -97,7 +108,9 @@ async function fetchText(url, label, estimate) {
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await fetch(url, { cache: 'force-cache' });
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      let idle = ac ? setTimeout(() => ac.abort(), 60000) : 0;
+      const res = await fetch(url, { cache: 'force-cache', signal: ac ? ac.signal : undefined });
       if (!res.ok) throw new Error(`${url} 回應 ${res.status}`);
       const len = +res.headers.get('content-length') || estimate || 0;
       prog.total += len;
@@ -105,6 +118,7 @@ async function fetchText(url, label, estimate) {
       const reader = res.body.getReader(); const chunks = []; let got = 0;
       for (;;) {
         const { done, value } = await reader.read(); if (done) break;
+        if (ac) { clearTimeout(idle); idle = setTimeout(() => ac.abort(), 60000); }
         chunks.push(value); got += value.length; prog.loaded += value.length; if (got > len) prog.total += value.length;
         showProgress(label);
       }
@@ -114,24 +128,43 @@ async function fetchText(url, label, estimate) {
   }
   throw lastErr;
 }
-async function fetchRetry(url, tries = 5) {
+async function fetchRetry(url, tries = 2, timeout = 10000) {
   let err;
   for (let i = 0; i < tries; i++) {
-    try { const r = await fetch(url, { cache: 'force-cache' }); if (r.ok) { await r.arrayBuffer(); return true; } err = new Error(url + ' ' + r.status); }
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => ac.abort(), timeout) : 0;
+    try { const r = await fetch(url, { cache: 'force-cache', signal: ac ? ac.signal : undefined }); if (r.ok) { await r.arrayBuffer(); clearTimeout(timer); return true; } err = new Error(url + ' ' + r.status); }
     catch (e) { err = e; }
-    await new Promise(r => setTimeout(r, 500 * Math.pow(2, i)));
+    clearTimeout(timer);
+    if (i < tries - 1) await new Promise(r => setTimeout(r, 800));
   }
-  console.warn('貼圖多次重試仍失敗', url, err); return false;
+  console.warn('貼圖抓不到，改為略過', url, err && err.message); return false;
 }
+// 回傳失敗的網址；整批最多等 25 秒，超過就把還沒好的當作失敗（之後略過該貼圖）
 async function prefetchImages(urls, conc = 6) {
-  let i = 0;
-  await Promise.all(Array.from({ length: conc }, async () => { while (i < urls.length) { const u = urls[i++]; await fetchRetry(u); } }));
+  let i = 0; const ok = new Set();
+  const work = Promise.all(Array.from({ length: conc }, async () => { while (i < urls.length) { const u = urls[i++]; if (await fetchRetry(u)) ok.add(u); } }));
+  await Promise.race([work, new Promise(r => setTimeout(r, 25000))]);
+  return new Set(urls.filter(u => !ok.has(u)));
+}
+// 把抓不到的貼圖從材質中拿掉，GLTFLoader 就不會再去要它
+function stripImages(j, badIdx) {
+  if (!badIdx.size || !j.textures) return;
+  const badTex = new Set(j.textures.map((t, i) => (badIdx.has(t.source) ? i : -1)).filter(i => i >= 0));
+  const slots = ['normalTexture', 'occlusionTexture', 'emissiveTexture'];
+  for (const m of j.materials || []) {
+    const pbr = m.pbrMetallicRoughness || {};
+    for (const k of ['baseColorTexture', 'metallicRoughnessTexture']) if (pbr[k] && badTex.has(pbr[k].index)) delete pbr[k];
+    for (const k of slots) if (m[k] && badTex.has(m[k].index)) delete m[k];
+  }
 }
 async function loadModel(url, label, estimate) {
   const text = await fetchText(url, label, estimate);
   const j = JSON.parse(text);
   const base0 = url.split('?')[0].slice(0, url.split('?')[0].lastIndexOf('/') + 1);
-  await prefetchImages((j.images || []).filter(im => im.uri && !im.uri.startsWith('data:')).map(im => base0 + im.uri));
+  const imgUrls = (j.images || []).map(im => (im.uri && !im.uri.startsWith('data:') ? base0 + im.uri : null));
+  const bad = await prefetchImages(imgUrls.filter(Boolean));
+  if (bad.size) { stripImages(j, new Set(imgUrls.map((u, i) => (u && bad.has(u) ? i : -1)).filter(i => i >= 0))); console.warn(`${url}：${bad.size} 張貼圖略過`); }
   let bin = new Uint8Array(0);
   if (j.buffers && j.buffers[0] && j.buffers[0].uri && j.buffers[0].uri.startsWith('data:')) {
     const uri = j.buffers[0].uri; bin = b64ToBytes(uri.slice(uri.indexOf(',') + 1));
@@ -160,19 +193,20 @@ async function loadWorld() {
   ui.games3d = makeGames({ env, sfx: ui.sfx, isTouch, lite: LITE });
 
   // 街景與攤位各自載入：任何一個失敗都用程式產生的簡易版代替（廣場遊樂設施進場後才背景載入）
-  const urls = [['env', A + 'env.json' + AV, 6e6], ['stalls', A + 'stalls.json' + AV, 12e6]];
+  const urls = [['env', A + 'env.json' + AV, 6e6], ['stalls', A + 'stalls_a.json' + AV, 6e6]];
   const res = FALLBACK ? urls.map(() => ({ status: 'rejected', reason: '簡易版' })) : await Promise.allSettled(urls.map(u => loadModel(u[1], '載入街道', u[2])));
   const root = new THREE.Group();
   const failed = [];
   res.forEach((r, i) => { if (r.status === 'fulfilled') root.add(r.value.scene); else { failed.push(urls[i][0]); console.warn('模型載入失敗，使用備援', urls[i][0], r.reason); } });
   if (failed.includes('env')) buildFallbackEnv(root);
-  if (failed.includes('stalls')) buildFallbackStalls(root);
+  if (failed.includes('stalls')) { buildFallbackStalls(root); stallsBReady = true; }
   if (failed.length && !FALLBACK) setTimeout(() => ui.toast('部分模型沒有載入成功，已改用簡易版顯示。'), 2500);
   processRoot(root);
   buildPusherMachine();
   makeSigns();
   makeWater();
   makeLights();
+  addStallLights();
   if (!MIN) makeSteam();
   if (MIN) { scene.fog.density = 0.045; camera.far = 55; camera.updateProjectionMatrix(); }
 }
@@ -250,6 +284,26 @@ function processRoot(root) {
   return newSigns;
 }
 
+// 後段攤位：背景載入，載完自動加入（招牌、燈、蒸氣、老闆、推幣機台）
+let stallsBReady = false, stallsBLoading = false;
+async function loadStallsB() {
+  if (stallsBLoading || stallsBReady) return;
+  if (FALLBACK) { stallsBReady = true; return; }
+  stallsBLoading = true;
+  for (let attempt = 0; attempt < 3 && !stallsBReady; attempt++) {
+    try {
+      const g = await loadModel(A + 'stalls_b.json' + AV, '載入後段攤位', 6e6);
+      const signs = processRoot(g.scene);
+      makeSigns(signs); addStallLights(); if (!MIN) makeSteam(); buildPusherMachine(); placeBosses();
+      stallsBReady = true; dirty = true;
+    } catch (e) { console.warn('後段攤位載入失敗，稍後重試', e); await new Promise(r => setTimeout(r, 3000 * (attempt + 1))); }
+  }
+  if (!stallsBReady) { // 三次都失敗：後段用簡易攤位補上
+    const root = new THREE.Group(); buildFallbackStalls(root, true); const signs = processRoot(root);
+    makeSigns(signs); addStallLights(); buildPusherMachine(); placeBosses(); stallsBReady = true;
+  }
+  stallsBLoading = false;
+}
 // 廣場：進場後背景載入，載完自動加入
 let ridesReady = false, ridesLoading = false, gateToastAt = -99;
 async function loadRides() {
@@ -290,7 +344,7 @@ function buildFallbackEnv(root) {
   const s = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 1.05), new THREE.MeshBasicMaterial()); s.name = 'Sign_arch'; s.position.set(0, 4.55, 29.6); root.add(s);
   for (let z = -28; z < 30; z += 7.6) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), new THREE.MeshStandardMaterial({ color: '#d8261c', emissive: '#ff3a1a', emissiveIntensity: 1 })); l.position.set(0, 3.5, z); root.add(l); fbNode(root, 'LanternLight' + z, 0, 3.3, z); }
 }
-function buildFallbackStalls(root) {
+function buildFallbackStalls(root, backOnly = false) {
   const mk = (id, side, z3, color, label) => {
     const g = new THREE.Group(); g.position.set(side * 4.6, 0, z3); g.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2; root.add(g);
     const m = new THREE.MeshLambertMaterial({ color }), white = new THREE.MeshLambertMaterial({ color: '#e8e2d8' }), steel = new THREE.MeshLambertMaterial({ color: '#b8bcc2' });
@@ -308,9 +362,10 @@ function buildFallbackStalls(root) {
     for (const [nm, lx, ly, lz] of [['Front_', 0, 0, 2.1], ['Boss_', 0, 0, -0.38], ['Top_', 0, 0.99, 0.88], ['Light_', 0, 2.3, 0.9]]) { const v = wp(lx, ly, lz); fbNode(root, nm + id, v.x, v.y, v.z); }
     if (id === 'goldfish') { const v = wp(0, 0.38, 0.75); fbNode(root, 'Pool_goldfish', v.x, v.y, v.z); }
   };
-  STALL_ORDER.forEach((id, i) => { const row = i >> 1, side = i % 2 ? 1 : -1; const s = STALLS.find(x => x.id === id); mk(id, side, 22 - row * 9.2 + (side > 0 ? 2.5 : 0), s ? s.sign[2] : '#b8321f'); });
+  const want = z3 => !backOnly || z3 <= 0;
+  STALL_ORDER.forEach((id, i) => { const row = i >> 1, side = i % 2 ? 1 : -1; const s = STALLS.find(x => x.id === id); const z3 = 22 - row * 9.2 + (side > 0 ? 2.5 : 0); if (want(z3)) mk(id, side, z3, s ? s.sign[2] : '#b8321f'); });
   let k = 0;
-  for (let row = 0; row < 5; row++) for (const side of [-1, 1]) { const kind = FILL_ORDER[k % FILL_ORDER.length]; mk(`fill${k}_${kind}`, side, 22 - row * 9.2 + (side > 0 ? 2.5 : 0) - 4.6, pick(['#2e7d32', '#f9a825', '#455a64', '#ef6c00', '#ad1457', '#283593'])); k++; }
+  for (let row = 0; row < 5; row++) for (const side of [-1, 1]) { const kind = FILL_ORDER[k % FILL_ORDER.length]; const z3 = 22 - row * 9.2 + (side > 0 ? 2.5 : 0) - 4.6; if (want(z3)) mk(`fill${k}_${kind}`, side, z3, pick(['#2e7d32', '#f9a825', '#455a64', '#ef6c00', '#ad1457', '#283593'])); k++; }
 }
 
 function insideSkip(o, root, skip) {
@@ -490,17 +545,18 @@ function makeWater() {
 
 /* ---------------- 燈光 ---------------- */
 const stallLights = [];
+const litStalls = new Set(); let lightN = 0;
+function addStallLights() {
+  for (const k of Object.keys(P).filter(k => /^Light_/.test(k) && !Array.isArray(P[k]))) {
+    if (litStalls.has(k)) continue; litStalls.add(k);
+    const isFill = /fill/.test(k), n = lightN++;
+    if (!HIGH && (isFill || n % 2)) continue;
+    if (MIN && n % 4) continue;
+    const l = new THREE.PointLight('#ffd2a0', isFill ? 1.2 : 1.9, 8, 2); l.position.copy(P[k].pos); scene.add(l); stallLights.push(l);
+  }
+}
 function makeLights() {
   const add = (pos, col, I, d) => { const l = new THREE.PointLight(col, I, d, 2); l.position.copy(pos); scene.add(l); return l; };
-  const keys = Object.keys(P).filter(k => /^Light_/.test(k) && !Array.isArray(P[k]));
-  let n = 0;
-  for (const k of keys) {
-    const isFill = /fill/.test(k);
-    if (!HIGH && (isFill || n % 2)) { n++; continue; }
-    if (MIN && n % 4) { n++; continue; }
-    stallLights.push(add(P[k].pos, '#ffd2a0', isFill ? 1.2 : 1.9, 8));
-    n++;
-  }
   // 燈籠下方的紅光
   (P.LanternLight || []).forEach((p, i) => { if (HIGH && i % 2 === 0) add(p.pos, '#ff5a2a', 1.2, 6); });
   // 街口與街尾
@@ -524,13 +580,15 @@ function makePuddles() {
 
 /* ---------------- 蒸氣與煙 ---------------- */
 const steams = [];
+const steamed = new Set(); let steamTex = null;
 function makeSteam() {
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
   const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   const tex = new THREE.CanvasTexture(c);
+  steamTex = tex;
   for (const id of ['chicken', 'oyster', 'tofu', 'pepper', 'sausage', 'corn', 'sweet']) {
-    const t = P['Top_' + id]; if (!t) continue;
+    const t = P['Top_' + id]; if (!t || steamed.has(id)) continue; steamed.add(id);
     const smoky = id === 'sausage' || id === 'corn';
     for (let i = 0; i < 7; i++) {
       const m = new THREE.SpriteMaterial({ map: tex, color: smoky ? '#bdb6ae' : '#ffffff', transparent: true, opacity: 0, depthWrite: false });
@@ -575,10 +633,12 @@ function play(ch, name, fade = 0.3) {
   ch.cur = a;
 }
 const BOSS_FOR = { chicken: 'grandma', oyster: 'midm', goldfish: 'greenm', boba: 'youngf', tofu: 'uncle', rings: 'studentm', pepper: 'uncle', sausage: 'midm', balloon: 'sportf', corn: 'greenm', sweet: 'auntie', candy: 'yellowf' };
-function placeCharacters() {
-  // 老闆
+const bossPlaced = new Set();
+function placeBosses() {
+  if (!Object.keys(CHAR).length) return;
   for (const k of Object.keys(P)) {
-    if (!/^Boss_/.test(k) || Array.isArray(P[k])) continue;
+    if (!/^Boss_/.test(k) || Array.isArray(P[k]) || bossPlaced.has(k)) continue;
+    bossPlaced.add(k);
     const id = k.slice(5);
     const isFill = /^fill/.test(id);
     if (isFill && !HIGH) continue;
@@ -594,6 +654,9 @@ function placeCharacters() {
     ch.id = id; ch.home = ch.o.rotation.y;
     bosses.push(ch);
   }
+}
+function placeCharacters() {
+  placeBosses();
   addWalkers(HIGH ? 12 : MIN ? 4 : 8);
 }
 const MAX_WALKERS = HIGH ? 26 : MIN ? 5 : 12;
@@ -620,8 +683,9 @@ function pickTarget(n) {
 
 
 /* ---------------- 街上的推幣機台 ---------------- */
+let pusherBuilt = false;
 function buildPusherMachine() {
-  const f = P.Front_fill4_acc, b = P.Boss_fill4_acc; if (!f || !b) return;
+  const f = P.Front_fill4_acc, b = P.Boss_fill4_acc; if (!f || !b || pusherBuilt) return; pusherBuilt = true;
   const dir = b.pos.clone().sub(f.pos); dir.y = 0; dir.normalize();
   const g = new THREE.Group(); g.position.copy(f.pos).addScaledVector(dir, 0.75); g.rotation.y = Math.atan2(-dir.x, -dir.z); scene.add(g);
   const red = new THREE.MeshStandardMaterial({ color: '#c3202e', roughness: 0.3, metalness: 0.3 });
@@ -814,7 +878,8 @@ function pushOut(x, z) {
   return [x, z];
 }
 function clampWalk(x, z) {
-  z = clamp(z, ridesReady ? -63 : -38.6, 33);
+  z = clamp(z, !stallsBReady ? 0.5 : ridesReady ? -63 : -38.6, 33);
+  if (!stallsBReady && z <= 0.55 && T - gateToastAt > 6 && ui.started) { gateToastAt = T; ui.toast('後半段的攤位還在擺攤中（載入中），馬上就好！'); }
   if (!ridesReady && z <= -38.55 && T - gateToastAt > 6 && ui.started) {
     gateToastAt = T;
     ui.toast(FALLBACK ? '簡易版沒有廣場，先逛逛攤位吧。' : '街尾廣場還在準備中（遊樂設施載入中），先逛逛攤位，好了會通知你！');
@@ -1143,7 +1208,7 @@ async function boot() {
     $('#loading').hidden = true;
     // 其餘人物在背景載入，載到就加入人群
     // 背景依序：先廣場、再其餘人物（避免搶頻寬）
-    if (!FALLBACK) loadRides().then(() => loadChars(EXTRA_CHARS || CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人')).then(() => { if (Object.keys(CHAR).length) addWalkers(MAX_WALKERS); });
+    if (!FALLBACK) loadStallsB().then(() => loadRides()).then(() => loadChars(EXTRA_CHARS || CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人')).then(() => { if (Object.keys(CHAR).length) addWalkers(MAX_WALKERS); });
     clearTimeout(loadWatch);
   } catch (e) {
     console.error(e);
@@ -1152,5 +1217,5 @@ async function boot() {
   }
   tick();
 }
-window.__nm = { get ridesReady() { return ridesReady; }, get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
+window.__nm = { get stallsBReady() { return stallsBReady; }, get ridesReady() { return ridesReady; }, get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
 boot();
