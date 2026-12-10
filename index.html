@@ -96,9 +96,9 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 .btn-plain{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px rgba(42,23,18,.3)}
 
 /* 集章卡 */
-.stamps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stamps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .stamp{aspect-ratio:1;max-width:100%;border:2px dashed rgba(42,23,18,.3);border-radius:50%;display:flex;align-items:center;justify-content:center;
-  font-size:15px;text-align:center;position:relative;color:var(--ink-soft);padding:6px;line-height:1.2}
+  font-size:13px;text-align:center;position:relative;color:var(--ink-soft);padding:6px;line-height:1.2}
 .stamp.got{border:3px solid #c8321f;color:#c8321f;font-weight:700;transform:rotate(-8deg)}
 .stamp.got::after{content:"吃過";position:absolute;bottom:10%;font-size:11px;letter-spacing:.2em;font-family:var(--font-sign)}
 
@@ -122,7 +122,7 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 
   <div id="hud">
     <div class="wallet" aria-label="錢包"><span class="coin"></span>NT$ <b id="coins">300</b></div>
-    <button class="chip" id="stampBtn">小吃集章 <b id="stampN">0</b>/9</button>
+    <button class="chip" id="stampBtn">小吃集章 <b id="stampN">0</b>/<span id="stampT">13</span></button>
     <span class="spacer"></span>
     <button class="chip" id="qualityBtn">畫質：高</button>
     <button class="chip" id="muteBtn">聲音：開</button>
@@ -152,7 +152,7 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
   <div id="stampPanel" class="overlay" hidden>
     <div class="board" role="dialog" aria-labelledby="stampTitle">
       <h2 id="stampTitle">小吃集章卡</h2>
-      <p class="says" id="stampSays">九攤都吃過，就是月光夜市美食家。</p>
+      <p class="says" id="stampSays">每攤都吃過，就是月光夜市美食家。</p>
       <div class="stamps" id="stampGrid"></div>
       <div class="row-btns"><button class="btn-red" id="stampClose">收起來</button></div>
     </div>
@@ -171,7 +171,7 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 
   <div id="start" class="overlay">
     <div class="neon">月光夜市</div>
-    <p class="tagline">一條台式夜市街，九攤小吃、四種夜市遊戲，還有摩天輪。<br>口袋裡有 300 元，慢慢逛。</p>
+    <p class="tagline">一條台式夜市街，十三攤小吃、四種夜市遊戲，還有摩天輪和旋轉木馬。<br>口袋裡有 300 元，慢慢逛。</p>
     <button class="big-btn" id="startBtn" disabled>載入中…</button>
     <div id="loading"><div class="loadtrack"><div id="loadBar"></div></div><p id="loadTxt">準備中…</p></div>
     <p class="controls" id="ctrlText">電腦：WASD／方向鍵走路，按住滑鼠拖曳轉頭，E 互動<br>手機：左下搖桿走路，右半邊拖曳轉頭</p>

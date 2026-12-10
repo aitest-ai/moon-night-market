@@ -98,7 +98,7 @@ function makeGLB(json, bin) {
 }
 // 下載進度（位元組）
 const prog = { loaded: 0, total: 0 };
-const AV = '?v=20261210j'; // 資產版本，更新模型時改這裡
+const AV = '?v=20261210k'; // 資產版本，更新模型時改這裡
 function showProgress(label) {
   const p = prog.total ? prog.loaded / prog.total : 0;
   bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
@@ -327,6 +327,7 @@ async function loadRides() {
 
 /* ---------------- 備援：程式產生的簡易街道與攤位 ---------------- */
 const STALL_ORDER = ['chicken', 'oyster', 'goldfish', 'boba', 'tofu', 'rings', 'pepper', 'sausage', 'balloon', 'corn', 'sweet', 'candy'];
+const NEW_FOOD_IDS = { 1: 'cake', 3: 'douhua', 6: 'luwei', 9: 'misua' };
 const FILL_ORDER = ['fruit', 'toys', 'clothes', 'juice', 'acc', 'phone', 'fruit', 'toys', 'juice', 'clothes'];
 function fbNode(root, name, x, y, z) { const o = new THREE.Object3D(); o.name = name; o.position.set(x, y, z); root.add(o); return o; }
 function buildFallbackEnv(root) {
@@ -365,7 +366,7 @@ function buildFallbackStalls(root, backOnly = false) {
   const want = z3 => !backOnly || z3 <= 0;
   STALL_ORDER.forEach((id, i) => { const row = i >> 1, side = i % 2 ? 1 : -1; const s = STALLS.find(x => x.id === id); const z3 = 22 - row * 9.2 + (side > 0 ? 2.5 : 0); if (want(z3)) mk(id, side, z3, s ? s.sign[2] : '#b8321f'); });
   let k = 0;
-  for (let row = 0; row < 5; row++) for (const side of [-1, 1]) { const kind = FILL_ORDER[k % FILL_ORDER.length]; const z3 = 22 - row * 9.2 + (side > 0 ? 2.5 : 0) - 4.6; if (want(z3)) mk(`fill${k}_${kind}`, side, z3, pick(['#2e7d32', '#f9a825', '#455a64', '#ef6c00', '#ad1457', '#283593'])); k++; }
+  for (let row = 0; row < 5; row++) for (const side of [-1, 1]) { const kind = FILL_ORDER[k % FILL_ORDER.length]; const z3 = 22 - row * 9.2 + (side > 0 ? 2.5 : 0) - 4.6; const nf = NEW_FOOD_IDS[k]; if (want(z3)) mk(nf || `fill${k}_${kind}`, side, z3, nf ? '#a0522d' : pick(['#2e7d32', '#f9a825', '#455a64', '#ef6c00', '#ad1457', '#283593'])); k++; }
 }
 
 function insideSkip(o, root, skip) {
@@ -510,7 +511,7 @@ function makeSigns(list = signMeshes) {
     tex.wrapS = THREE.RepeatWrapping; tex.repeat.x = 1;
     m.material = signMat(tex, k);
   }
-  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演推幣機旋轉木馬雜耍魔術現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
+  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演推幣機旋轉木馬雜耍魔術雞蛋糕阿嬤豆花老滷味蚵仔麵線現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
   Promise.all([document.fonts.load(`900 80px "Noto Serif TC"`, allText), document.fonts.load(`700 40px "LXGW WenKai TC"`, allText)]).then(() => redraws.forEach(f => f())).catch(() => { });
 }
 
@@ -587,7 +588,7 @@ function makeSteam() {
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   const tex = new THREE.CanvasTexture(c);
   steamTex = tex;
-  for (const id of ['chicken', 'oyster', 'tofu', 'pepper', 'sausage', 'corn', 'sweet']) {
+  for (const id of ['chicken', 'oyster', 'tofu', 'pepper', 'sausage', 'corn', 'sweet', 'cake', 'luwei', 'misua']) {
     const t = P['Top_' + id]; if (!t || steamed.has(id)) continue; steamed.add(id);
     const smoky = id === 'sausage' || id === 'corn';
     for (let i = 0; i < 7; i++) {
@@ -632,7 +633,7 @@ function play(ch, name, fade = 0.3) {
   a.reset().play(); if (ch.cur) ch.cur.crossFadeTo(a, fade, false); a.setEffectiveWeight(1);
   ch.cur = a;
 }
-const BOSS_FOR = { chicken: 'grandma', oyster: 'midm', goldfish: 'greenm', boba: 'youngf', tofu: 'uncle', rings: 'studentm', pepper: 'uncle', sausage: 'midm', balloon: 'sportf', corn: 'greenm', sweet: 'auntie', candy: 'yellowf' };
+const BOSS_FOR = { cake: 'yellowf', douhua: 'grandma', luwei: 'uncle', misua: 'auntie', chicken: 'grandma', oyster: 'midm', goldfish: 'greenm', boba: 'youngf', tofu: 'uncle', rings: 'studentm', pepper: 'uncle', sausage: 'midm', balloon: 'sportf', corn: 'greenm', sweet: 'auntie', candy: 'yellowf' };
 const bossPlaced = new Set();
 function placeBosses() {
   if (!Object.keys(CHAR).length) return;
@@ -1107,7 +1108,7 @@ function tick() {
     }
     [player.x, player.z] = clampWalk(player.x, player.z);
   }
-  if (!ui.started) player.yaw = Math.sin(T * 0.1) * 0.22;
+  if (!ui.started && !slowMode) player.yaw = Math.sin(T * 0.1) * 0.22;
   if (riding) rideCamera(dt);
   else {
     camera.position.set(player.x, 1.62 + Math.sin(player.bob) * 0.03, player.z);
@@ -1178,7 +1179,7 @@ function tick() {
 
   // 省電顯示：鏡頭沒動、沒有新畫面需求時跳過重畫，讓輸入保持順暢
   const camKey = camera.position.x.toFixed(2) + camera.position.z.toFixed(2) + camera.rotation.y.toFixed(3) + camera.rotation.x.toFixed(3);
-  if (slowMode && !dirty && camKey === lastCam && T - lastRender < 1.0 && !riding) return;
+  if (slowMode && !dirty && camKey === lastCam && T - lastRender < 3.0 && !riding) return;
   lastCam = camKey; lastRender = T; dirty = false;
   if (HIGH && !slowMode) composer.render(); else renderer.render(scene, camera);
 }

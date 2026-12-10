@@ -14,6 +14,18 @@ export const STALLS=[
  {id:'oyster',name:'蚵仔煎',type:'food',item:'蚵仔煎',price:70,eat:'蚵仔好肥，粉漿煎得半透明，甜辣醬淋好淋滿。',
   lines:['蚵仔今天早上才到，肥喔！','要加蛋嗎？','醬多一點齁？'],sign:['#0e1a2a','#fff3d6','#3fd0ff'],counter:'#2c7fb8',roof:'#1f6fb2',
   boss:{shirt:'#27ae60',hair:'#1a1a1a',hairStyle:'short',apron:'#ffffff',skin:'#c99a72',hat:'cap',hatColor:'#e74c3c'},steam:true},
+ {id:'cake',name:'雞蛋糕',type:'food',item:'原味雞蛋糕',price:50,eat:'外皮薄脆、裡面鬆軟，蛋香跟奶香一起冒出來。',
+  lines:['剛出爐的，小心燙！','一包十二顆，邊走邊吃剛好。','雞蛋糕要趁熱吃最好吃！'],sign:['#1e1206','#fff0c8','#ffb000'],counter:'#c27a1a',roof:'#e8a030',
+  boss:{}},
+ {id:'douhua',name:'阿嬤豆花',type:'food',item:'花生粉圓豆花',price:45,eat:'豆花嫩到用湯匙一碰就散，黑糖水配花生，冰冰涼涼。',
+  lines:['豆花每天現做的喔！','要冰的還是熱的？','配料可以自己選三樣。'],sign:['#0e1a12','#f0ffe8','#7aff9a'],counter:'#8a6a4a',roof:'#a08060',
+  boss:{}},
+ {id:'luwei',name:'老滷味',type:'food',item:'綜合滷味',price:90,eat:'滷汁熬了一整天，豆干、海帶、米血都入味，再撒點酸菜。',
+  lines:['自己夾，夾好給我就好！','要辣嗎？要加酸菜嗎？','我們的滷汁是老滷，十幾年了。'],sign:['#200a06','#ffe0d0','#ff6a3a'],counter:'#5a2a1a',roof:'#7a3a20',
+  boss:{}},
+ {id:'misua',name:'蚵仔麵線',type:'food',item:'大腸蚵仔麵線',price:65,eat:'湯頭濃稠，蚵仔跟大腸給好給滿，加點烏醋和辣油剛剛好。',
+  lines:['大腸蚵仔都有喔！','烏醋跟辣油自己加。','要大碗還是小碗？'],sign:['#1a0e06','#fff2d8','#ff9a3a'],counter:'#a0522d',roof:'#c0703a',
+  boss:{}},
  {id:'goldfish',name:'撈金魚',type:'game',game:'goldfish',price:50,
   lines:['紙網一支 50，撈到的都算你的！','慢慢撈，紙網碰水就會軟喔。','金色那隻很難撈喔～'],sign:['#06223a','#9ff3ff','#22c7ff'],counter:'#1e88e5',roof:'#f2f2f2',
   boss:{shirt:'#f1c40f',hair:'#2b1d14',hairStyle:'short',skin:'#d4a27c',hat:'bucket',hatColor:'#34495e'}},
@@ -56,7 +68,7 @@ try{const d=JSON.parse(localStorage.getItem(SAVE_KEY)||'null');if(d){coins=d.coi
 const hotData=(window.claude&&window.claude.hot&&window.claude.hot.data)||null;
 if(hotData&&typeof hotData.coins==='number'){coins=hotData.coins;stamps=new Set(hotData.stamps||[]);}
 function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify({coins,stamps:[...stamps]}));}catch(e){}}
-function refreshHud(){$('#coins').textContent=coins;$('#stampN').textContent=stamps.size;}
+function refreshHud(){$('#coins').textContent=coins;$('#stampN').textContent=[...stamps].filter(id=>FOODS.some(f=>f.id===id)).length;const t=document.getElementById('stampT');if(t)t.textContent=FOODS.length;}
 let refillPending=false;
 function spend(n){coins-=n;refreshHud();save();
   if(coins<40&&!refillPending){refillPending=true;setTimeout(()=>{coins+=200;refreshHud();save();refillPending=false;
@@ -134,13 +146,13 @@ $('#foodBuy').addEventListener('click',()=>{
   const d=curFood;if(!d||coins<d.price)return;
   const first=!stamps.has(d.id);stamps.add(d.id);sfx.coin();setTimeout(sfx.eat,250);
   closeFood();spend(d.price);
-  toast(`吃了<strong>${d.item}</strong>。${d.eat}`+(first?`<br>集章 +1（${stamps.size}/9）`:''));
-  if(first&&stamps.size===FOODS.length)setTimeout(()=>{sfx.win();toast('九攤全部吃過！你是<strong>月光夜市美食家</strong>。');},1200);
+  toast(`吃了<strong>${d.item}</strong>。${d.eat}`+(first?`<br>集章 +1（${stamps.size}/${FOODS.length}）`:''));
+  if(first&&stamps.size===FOODS.length)setTimeout(()=>{sfx.win();toast(`${FOODS.length} 攤全部吃過！你是<strong>月光夜市美食家</strong>。`);},1200);
 });
 function openStamp(){
   panel='stamp';$('#stampPanel').hidden=false;sync();
   $('#stampGrid').innerHTML=FOODS.map(f=>`<div class="stamp${stamps.has(f.id)?' got':''}">${f.item}</div>`).join('');
-  $('#stampSays').textContent=stamps.size===FOODS.length?'九攤全吃過了，你是月光夜市美食家。':`九攤都吃過，就是月光夜市美食家。還差 ${FOODS.length-stamps.size} 攤。`;
+  $('#stampSays').textContent=stamps.size===FOODS.length?`${FOODS.length} 攤全吃過了，你是月光夜市美食家。`:`${FOODS.length} 攤都吃過，就是月光夜市美食家。還差 ${FOODS.length-stamps.size} 攤。`;
 }
 function closeStamp(){panel=null;$('#stampPanel').hidden=true;sync();}
 $('#stampBtn').addEventListener('click',()=>{if(started&&!panel)openStamp();});
