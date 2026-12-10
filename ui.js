@@ -69,13 +69,14 @@ export const FOODS=STALLS.filter(s=>s.type==='food');
 
 /* ---------------- 存檔 ---------------- */
 const SAVE_KEY='moonNightMarket_v1';
-let coins=300, stamps=new Set(), ach={}, stats={earned:0,rides:[],tips:[],plays:0};
+let coins=300, stamps=new Set(), ach={}, stats={earned:0,rides:[],tips:[],plays:0}, quest=null;
 function loadData(d){if(!d||typeof d.coins!=='number')return;coins=d.coins|0;stamps=new Set(d.stamps||[]);ach=(d.ach&&typeof d.ach==='object')?d.ach:{};
+  quest=(d.quest&&typeof d.quest==='object'&&d.quest.day)?d.quest:null;
   const st=d.stats||{};stats={earned:st.earned|0,rides:Array.isArray(st.rides)?st.rides:[],tips:Array.isArray(st.tips)?st.tips:[],plays:st.plays|0};}
 try{loadData(JSON.parse(localStorage.getItem(SAVE_KEY)||'null'));}catch(e){}
 const hotData=(window.claude&&window.claude.hot&&window.claude.hot.data)||null;
 if(hotData)loadData(hotData);
-function snap(){return{coins,stamps:[...stamps],ach,stats};}
+function snap(){return{coins,stamps:[...stamps],ach,stats,quest};}
 function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(snap()));}catch(e){}}
 
 /* ---------------- 成就 ---------------- */
@@ -101,7 +102,8 @@ function unlock(id){
   setTimeout(()=>{try{sfx.ach();}catch(e){}toast(`<span class="ach-t">成就解鎖</span>${a.icon} <strong>${a.name}</strong><br><small>${a.desc}</small>`);},700);
 }
 function checkGame(game,r){
-  const st=r.stats||{};stats.plays++;
+  const st=r.stats||{};stats.plays++;questEvent('game');if(r.prize>0)questEvent('prize',r.prize);
+  if(game==='goldfish'&&st.caught>=3)questEvent('fish3');if(game==='claw'&&st.dolls>0)questEvent('claw');if(game==='ninegrid'&&st.down>=5)questEvent('nine5');
   if(game==='goldfish'){if(st.caught>=5)unlock('goldfish');if(st.gold>0)unlock('goldFish');}
   if(game==='darts'&&st.pops>=8)unlock('sharp');
   if(game==='rings'&&st.rings>=4)unlock('ringKing');
@@ -111,15 +113,55 @@ function checkGame(game,r){
   if(game==='pachinko'&&st.hit30>0)unlock('pach30');
   save();
 }
+/* ---------------- 今日任務 ---------------- */
+// 每天（依本機日期）從題庫挑 3 個，完成一個給 $80
+const QUESTS=[
+  {id:'eat3',text:'今天吃 3 種不同的小吃',goal:3,ev:'eat'},
+  {id:'eat5',text:'今天吃 5 種不同的小吃',goal:5,ev:'eat'},
+  {id:'play3',text:'玩 3 次夜市遊戲',goal:3,ev:'game'},
+  {id:'play5',text:'玩 5 次夜市遊戲',goal:5,ev:'game'},
+  {id:'win100',text:'從遊戲贏得 $100',goal:100,ev:'prize'},
+  {id:'win250',text:'從遊戲贏得 $250',goal:250,ev:'prize'},
+  {id:'ride2',text:'搭 2 次遊樂設施',goal:2,ev:'ride'},
+  {id:'ride3k',text:'搭 3 種不同的遊樂設施',goal:3,ev:'rideKind'},
+  {id:'tip2',text:'打賞 2 次街頭藝人',goal:2,ev:'tip'},
+  {id:'fish3',text:'撈金魚一次撈到 3 條',goal:1,ev:'fish3'},
+  {id:'claw1',text:'夾娃娃機夾到 1 隻',goal:1,ev:'claw'},
+  {id:'nine5',text:'九宮格一次打倒 5 格以上',goal:1,ev:'nine5'},
+];
+const QUEST_REWARD=80;
+function today(){const d=new Date();return`${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;}
+function ensureQuest(){
+  const day=today();if(quest&&quest.day===day)return quest;
+  let h=0;for(const c of day)h=(h*31+c.charCodeAt(0))>>>0;
+  const pool=QUESTS.map(q=>q.id),pickIds=[];
+  // 同一類事件不重複（例如不會同時抽到吃 3 種和吃 5 種）
+  while(pickIds.length<3&&pool.length){h=(h*1103515245+12345)>>>0;const id=pool.splice(h%pool.length,1)[0];const q=QUESTS.find(x=>x.id===id);
+    if(!pickIds.some(p=>QUESTS.find(x=>x.id===p).ev===q.ev))pickIds.push(id);}
+  quest={day,ids:pickIds,prog:{},seen:{},done:[]};save();return quest;
+}
+function questEvent(ev,amount=1,key){
+  const q=ensureQuest();let changed=false;
+  for(const id of q.ids){
+    const d=QUESTS.find(x=>x.id===id);if(!d||d.ev!==ev||q.done.includes(id))continue;
+    if(key!=null){const sk=id+':'+key;if(q.seen[sk])continue;q.seen[sk]=1;}
+    q.prog[id]=Math.min(d.goal,(q.prog[id]||0)+amount);changed=true;
+    if(q.prog[id]>=d.goal){q.done.push(id);coins+=QUEST_REWARD;
+      setTimeout(()=>{try{sfx.ach();}catch(e){}toast(`<span class="ach-t">今日任務完成</span>${d.text}<br>獎勵 <strong>$${QUEST_REWARD}</strong>`+(q.done.length===q.ids.length?'　今天的任務全部完成！':''));},900);}
+  }
+  if(changed){save();refreshHud();}
+}
 function rideDone(id){
+  questEvent('ride');questEvent('rideKind',1,id);
   if(!RIDE_IDS.includes(id))return;if(!stats.rides.includes(id)){stats.rides.push(id);save();}
   if(id==='ferris')unlock('ferris');if(RIDE_IDS.every(k=>stats.rides.includes(k)))unlock('allRides');
 }
 function tipped(id){
+  questEvent('tip');
   if(!TIP_IDS.includes(id))return;if(!stats.tips.includes(id)){stats.tips.push(id);save();}
   if(TIP_IDS.every(k=>stats.tips.includes(k)))unlock('patron');
 }
-function refreshHud(){const an=document.getElementById('achN');if(an)an.textContent=ACHIEVEMENTS.filter(a=>ach[a.id]).length;$('#coins').textContent=coins;$('#stampN').textContent=[...stamps].filter(id=>FOODS.some(f=>f.id===id)).length;const t=document.getElementById('stampT');if(t)t.textContent=FOODS.length;}
+function refreshHud(){const qn=document.getElementById('questN');if(qn){const q=ensureQuest();qn.textContent=q.done.length;}const an=document.getElementById('achN');if(an)an.textContent=ACHIEVEMENTS.filter(a=>ach[a.id]).length;$('#coins').textContent=coins;$('#stampN').textContent=[...stamps].filter(id=>FOODS.some(f=>f.id===id)).length;const t=document.getElementById('stampT');if(t)t.textContent=FOODS.length;}
 let refillPending=false;
 function spend(n){coins-=n;refreshHud();save();
   if(coins<40&&!refillPending){refillPending=true;setTimeout(()=>{coins+=200;refreshHud();save();refillPending=false;
@@ -196,7 +238,7 @@ function closeFood(){panel=null;$('#foodPanel').hidden=true;curFood=null;sync();
 $('#foodClose').addEventListener('click',closeFood);
 $('#foodBuy').addEventListener('click',()=>{
   const d=curFood;if(!d||coins<d.price)return;
-  const first=!stamps.has(d.id);stamps.add(d.id);unlock('firstBite');sfx.coin();setTimeout(sfx.eat,250);
+  const first=!stamps.has(d.id);stamps.add(d.id);unlock('firstBite');questEvent('eat',1,d.id);sfx.coin();setTimeout(sfx.eat,250);
   closeFood();spend(d.price);
   toast(`吃了<strong>${d.item}</strong>。${d.eat}`+(first?`<br>集章 +1（${stamps.size}/${FOODS.length}）`:''));
   if(first&&FOODS.every(f=>stamps.has(f.id)))setTimeout(()=>{unlock('gourmet');sfx.win();toast(`${FOODS.length} 攤全部吃過！你是<strong>月光夜市美食家</strong>。`);if(ui.onAllStamps)setTimeout(ui.onAllStamps,1500);},1200);
@@ -213,14 +255,18 @@ function openAch(){
   panel='ach';$('#achPanel').hidden=false;$('#achReset').hidden=false;$('#achConfirm').hidden=true;sync();
   const n=ACHIEVEMENTS.filter(a=>ach[a.id]).length;
   $('#achSays').textContent=`已解鎖 ${n} / ${ACHIEVEMENTS.length}。進度會自動存在這台裝置的瀏覽器裡。`;
+  const q=ensureQuest();
+  $('#questList').innerHTML=q.ids.map(id=>{const d=QUESTS.find(x=>x.id===id);const p=q.prog[id]||0,ok=q.done.includes(id);
+    return`<li class="quest${ok?' got':''}"><span class="qc">${ok?'✔':''}</span><span class="qt">${d.text}</span><span class="qp">${ok?'+$'+QUEST_REWARD:(d.goal>1?(d.ev==='prize'?'$':'')+p+' / '+(d.ev==='prize'?'$':'')+d.goal:'未完成')}</span></li>`;}).join('');
   $('#achList').innerHTML=ACHIEVEMENTS.map(a=>`<li class="ach${ach[a.id]?' got':''}"><span class="ai">${ach[a.id]?a.icon:'🔒'}</span><span><b>${a.name}</b><small>${a.desc}${a.id==='allRides'?`（${stats.rides.length}/5）`:a.id==='patron'?`（${stats.tips.length}/3）`:a.id==='rich'?`（$${Math.min(stats.earned,1000)}/1000）`:''}</small></span></li>`).join('');
 }
 function closeAch(){panel=null;$('#achPanel').hidden=true;sync();}
 $('#achBtn').addEventListener('click',()=>{if(started&&!panel)openAch();});
+$('#questBtn').addEventListener('click',()=>{if(started&&!panel)openAch();});
 $('#achClose').addEventListener('click',closeAch);
 $('#achReset').addEventListener('click',()=>{$('#achReset').hidden=true;$('#achConfirm').hidden=false;$('#achNo').focus();});
 $('#achNo').addEventListener('click',()=>{$('#achReset').hidden=false;$('#achConfirm').hidden=true;});
-$('#achYes').addEventListener('click',()=>{coins=300;stamps=new Set();ach={};stats={earned:0,rides:[],tips:[],plays:0};save();refreshHud();openAch();toast('進度已重新開始，錢包回到 <strong>$300</strong>。');});
+$('#achYes').addEventListener('click',()=>{coins=300;stamps=new Set();ach={};stats={earned:0,rides:[],tips:[],plays:0};quest=null;save();refreshHud();openAch();toast('進度已重新開始，錢包回到 <strong>$300</strong>。');});
 $('#stampClose').addEventListener('click',closeStamp);
 $('#fwBtn').addEventListener('click',()=>{closeStamp();if(ui.onAllStamps)ui.onAllStamps();});
 $('#muteBtn').addEventListener('click',()=>{muted=!muted;try{if(muted&&window.speechSynthesis)speechSynthesis.cancel();}catch(e){}if(master)master.gain.value=muted?0:.7;$('#muteBtn').textContent='聲音：'+(muted?'關':'開');});
@@ -560,6 +606,7 @@ export function initUI(opt){
     if(isTouch){const j=$('#joy');j.hidden=false;}
     setTimeout(()=>{$('#hint').style.opacity='0';},9000);
     if(!stamps.size)setTimeout(()=>toast('歡迎來到<strong>月光夜市</strong>！走到攤位前面就能點餐或玩遊戲。'),600);
+    {const q=ensureQuest();if(q.done.length<q.ids.length)setTimeout(()=>toast(`今天有 <strong>${q.ids.length-q.done.length} 個任務</strong>可以做，點左上「任務」看看。`),stamps.size?900:4600);}
   });
   if(window.claude&&window.claude.hot&&window.claude.hot.snapshot){try{window.claude.hot.snapshot(snap);}catch(e){}}
 }

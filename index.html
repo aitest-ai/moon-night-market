@@ -34,6 +34,7 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 .chip{background:rgba(18,13,31,.72);border:1px solid rgba(246,234,210,.25);color:var(--paper);border-radius:999px;
   padding:7px 14px;font-size:15px;backdrop-filter:blur(4px)}
 .chip b{color:var(--lantern)}
+@media (max-width:480px){#hud{gap:6px;padding-left:10px;padding-right:10px}.chip{padding:6px 10px;font-size:13px}.wallet{font-size:16px;padding:5px 11px 5px 7px}.coin{width:18px;height:18px}}
 .spacer{flex:1}
 
 #bubble{position:absolute;transform:translate(-50%,-100%);max-width:min(240px,60vw);background:var(--paper);color:var(--ink);
@@ -102,7 +103,7 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 .stamp.got::after{content:"吃過";position:absolute;bottom:10%;font-size:11px;letter-spacing:.2em;font-family:var(--font-sign)}
 
 /* 成就 */
-.ach-list{list-style:none;margin:0 0 4px;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:52vh;overflow-y:auto}
+.ach-list{list-style:none;margin:0 0 4px;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:34vh;overflow-y:auto}
 .ach{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:12px;border:2px dashed rgba(42,23,18,.22);color:var(--ink-soft);line-height:1.3}
 .ach .ai{font-size:24px;flex:none;width:30px;text-align:center;filter:grayscale(1);opacity:.6}
 .ach b{display:block;font-size:15px}
@@ -113,6 +114,19 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 .confirm{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px;color:var(--ink)}
 .toast .ach-t{display:block;font-size:12px;letter-spacing:.25em;color:var(--lantern)}
 @media (max-width:560px){.ach-list{grid-template-columns:1fr}}
+
+/* 今日任務 */
+#achPanel .board{max-height:calc(100dvh - 40px);overflow-y:auto;gap:8px}
+.board h3.sub{margin:10px 0 6px;font-size:16px;color:var(--ink);display:flex;gap:10px;align-items:baseline}
+.board h3.sub small{font-size:12px;color:var(--ink-soft);font-weight:400}
+.quest-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.quest{display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:10px;background:rgba(42,23,18,.06);color:var(--ink);font-size:14px}
+.quest .qc{flex:none;width:20px;height:20px;border-radius:50%;border:2px solid rgba(42,23,18,.35);display:flex;align-items:center;justify-content:center;font-size:12px;color:#fff}
+.quest .qt{flex:1}
+.quest .qp{font-size:13px;color:var(--ink-soft);white-space:nowrap}
+.quest.got .qc{background:#2a9a5a;border-color:#2a9a5a}
+.quest.got .qt{text-decoration:line-through;color:var(--ink-soft)}
+.quest.got .qp{color:#2a9a5a;font-weight:700}
 
 /* 小遊戲 */
 #gamePanel{padding:0;background:#0b0814}
@@ -136,6 +150,7 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
     <div class="wallet" aria-label="錢包"><span class="coin"></span>NT$ <b id="coins">300</b></div>
     <button class="chip" id="stampBtn">小吃集章 <b id="stampN">0</b>/<span id="stampT">13</span></button>
     <span class="spacer"></span>
+    <button class="chip" id="questBtn">任務 <b id="questN">0</b>/3</button>
     <button class="chip" id="achBtn">成就 <b id="achN">0</b>/14</button>
     <button class="chip" id="qualityBtn">畫質：高</button>
     <button class="chip" id="muteBtn">聲音：開</button>
@@ -164,7 +179,10 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 
   <div id="achPanel" class="overlay" hidden>
     <div class="board" role="dialog" aria-labelledby="achTitle">
-      <h2 id="achTitle">夜市成就</h2>
+      <h2 id="achTitle">任務與成就</h2>
+      <h3 class="sub">今日任務<small>每天換一批，完成一個 $80</small></h3>
+      <ul class="quest-list" id="questList"></ul>
+      <h3 class="sub">成就</h3>
       <p class="says" id="achSays"></p>
       <ul class="ach-list" id="achList"></ul>
       <div class="row-btns">

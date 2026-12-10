@@ -129,7 +129,7 @@ async function fetchText(url, label, estimate) {
   }
   throw lastErr;
 }
-async function fetchRetry(url, tries = 2, timeout = 10000) {
+async function fetchRetry(url, tries = 3, timeout = 10000) {
   let err;
   for (let i = 0; i < tries; i++) {
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -137,9 +137,9 @@ async function fetchRetry(url, tries = 2, timeout = 10000) {
     try { const r = await fetch(url, { cache: 'force-cache', signal: ac ? ac.signal : undefined }); if (r.ok) { await r.arrayBuffer(); clearTimeout(timer); return true; } err = new Error(url + ' ' + r.status); }
     catch (e) { err = e; }
     clearTimeout(timer);
-    if (i < tries - 1) await new Promise(r => setTimeout(r, 800));
+    if (i < tries - 1) await new Promise(r => setTimeout(r, 800 + i * 1700));
   }
-  console.warn('貼圖抓不到，改為略過', url, err && err.message); return false;
+  console.warn('貼圖抓不到，先略過、稍後在背景重試', url, err && err.message); return false;
 }
 // 回傳失敗的網址；整批最多等 25 秒，超過就把還沒好的當作失敗（之後略過該貼圖）
 async function prefetchImages(urls, conc = 6) {
@@ -150,14 +150,47 @@ async function prefetchImages(urls, conc = 6) {
 }
 // 把抓不到的貼圖從材質中拿掉，GLTFLoader 就不會再去要它
 function stripImages(j, badIdx) {
-  if (!badIdx.size || !j.textures) return;
+  const removed = []; // { mat, slot, info, img }：之後背景補回用
+  if (!badIdx.size || !j.textures) return removed;
   const badTex = new Set(j.textures.map((t, i) => (badIdx.has(t.source) ? i : -1)).filter(i => i >= 0));
   const slots = ['normalTexture', 'occlusionTexture', 'emissiveTexture'];
   for (const m of j.materials || []) {
     const pbr = m.pbrMetallicRoughness || {};
-    for (const k of ['baseColorTexture', 'metallicRoughnessTexture']) if (pbr[k] && badTex.has(pbr[k].index)) delete pbr[k];
-    for (const k of slots) if (m[k] && badTex.has(m[k].index)) delete m[k];
+    const mi = j.materials.indexOf(m);
+    for (const k of ['baseColorTexture', 'metallicRoughnessTexture']) if (pbr[k] && badTex.has(pbr[k].index)) { removed.push({ mat: mi, name: m.name, slot: k, info: pbr[k], img: j.textures[pbr[k].index].source }); delete pbr[k]; }
+    for (const k of slots) if (m[k] && badTex.has(m[k].index)) { removed.push({ mat: mi, name: m.name, slot: k, info: m[k], img: j.textures[m[k].index].source }); delete m[k]; }
   }
+  return removed;
+}
+// 503 等暫時性錯誤：模型先用沒貼圖的材質顯示，背景每隔一段時間重試，抓到就補回材質
+const SLOT_PROPS = { baseColorTexture: ['map'], metallicRoughnessTexture: ['metalnessMap', 'roughnessMap'], normalTexture: ['normalMap'], occlusionTexture: ['aoMap'], emissiveTexture: ['emissiveMap'] };
+function healTextures(gltf, removed, imgUrls) {
+  const byImg = new Map();
+  for (const r of removed) { if (!byImg.has(r.img)) byImg.set(r.img, []); byImg.get(r.img).push(r); }
+  byImg.forEach((list, img) => {
+    const url = imgUrls[img]; if (!url) return;
+    const delays = [5000, 15000, 40000, 90000];
+    const attempt = k => setTimeout(async () => {
+      let tex;
+      try { tex = await new THREE.TextureLoader().loadAsync(url); } catch (e) { if (k + 1 < delays.length) attempt(k + 1); else console.warn('貼圖最後還是抓不到', url); return; }
+      tex.flipY = false;
+      // GLTFLoader 可能為個別網格複製材質（例如有頂點色），所以從場景裡找所有對應的材質
+      const mats = new Map();
+      gltf.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) { const as = gltf.parser.associations.get(m); for (const r of list) if ((as && as.materials === r.mat) || (r.name && m.name === r.name)) { if (!mats.has(m)) mats.set(m, []); mats.get(m).push(r); } } });
+      for (const [mat, rs] of mats) for (const r of rs) {
+        const t = tex.clone(); t.colorSpace = (r.slot === 'baseColorTexture' || r.slot === 'emissiveTexture') ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        const tt = r.info.extensions && r.info.extensions.KHR_texture_transform;
+        if (tt) { if (tt.offset) t.offset.fromArray(tt.offset); if (tt.scale) t.repeat.fromArray(tt.scale); if (tt.rotation) t.rotation = tt.rotation; }
+        if (r.slot === 'normalTexture' && r.info.scale != null && mat.normalScale) mat.normalScale.set(r.info.scale, -r.info.scale);
+        if (r.slot === 'emissiveTexture' && mat.emissive && mat.emissive.getHex() === 0) mat.emissive.set(0xffffff);
+        t.needsUpdate = true;
+        for (const prop of SLOT_PROPS[r.slot]) mat[prop] = t;
+        mat.needsUpdate = true;
+      }
+      console.info('貼圖背景補回', url); dirty = true;
+    }, delays[k]);
+    attempt(0);
+  });
 }
 async function loadModel(url, label, estimate) {
   const text = await fetchText(url, label, estimate);
@@ -165,14 +198,15 @@ async function loadModel(url, label, estimate) {
   const base0 = url.split('?')[0].slice(0, url.split('?')[0].lastIndexOf('/') + 1);
   const imgUrls = (j.images || []).map(im => (im.uri && !im.uri.startsWith('data:') ? base0 + im.uri : null));
   const bad = await prefetchImages(imgUrls.filter(Boolean));
-  if (bad.size) { stripImages(j, new Set(imgUrls.map((u, i) => (u && bad.has(u) ? i : -1)).filter(i => i >= 0))); console.warn(`${url}：${bad.size} 張貼圖略過`); }
+  let removed = [];
+  if (bad.size) { removed = stripImages(j, new Set(imgUrls.map((u, i) => (u && bad.has(u) ? i : -1)).filter(i => i >= 0))); console.warn(`${url}：${bad.size} 張貼圖暫時略過，稍後重試`); }
   let bin = new Uint8Array(0);
   if (j.buffers && j.buffers[0] && j.buffers[0].uri && j.buffers[0].uri.startsWith('data:')) {
     const uri = j.buffers[0].uri; bin = b64ToBytes(uri.slice(uri.indexOf(',') + 1));
     delete j.buffers[0].uri; j.buffers[0].byteLength = bin.length;
   }
   const base = url.split('?')[0].slice(0, url.split('?')[0].lastIndexOf('/') + 1);
-  return new Promise((res, rej) => gltfLoader.parse(makeGLB(j, bin), base, res, rej));
+  return new Promise((res, rej) => gltfLoader.parse(makeGLB(j, bin), base, g => { if (removed.length) healTextures(g, removed, imgUrls); res(g); }, rej));
 }
 
 const P = {}; // 具名位置
