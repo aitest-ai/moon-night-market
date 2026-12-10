@@ -96,6 +96,7 @@ export const ACHIEVEMENTS=[
   {id:'allRides',icon:'🎢',name:'遊樂園制霸',desc:'五種遊樂設施都搭過'},
   {id:'patron',icon:'🎭',name:'街頭藝術贊助人',desc:'歌手、雜耍、魔術師都打賞過'},
   {id:'rich',icon:'💰',name:'夜市小富翁',desc:'從遊戲累計贏得 $1000'},
+  {id:'photo',icon:'📷',name:'夜市攝影師',desc:'用拍照模式拍下一張夜市照片'},
 ];
 function unlock(id){
   if(ach[id])return;const a=ACHIEVEMENTS.find(x=>x.id===id);if(!a)return;ach[id]=Date.now();save();refreshHud();
@@ -161,7 +162,7 @@ function tipped(id){
   if(!TIP_IDS.includes(id))return;if(!stats.tips.includes(id)){stats.tips.push(id);save();}
   if(TIP_IDS.every(k=>stats.tips.includes(k)))unlock('patron');
 }
-function refreshHud(){const qn=document.getElementById('questN');if(qn){const q=ensureQuest();qn.textContent=q.done.length;}const an=document.getElementById('achN');if(an)an.textContent=ACHIEVEMENTS.filter(a=>ach[a.id]).length;$('#coins').textContent=coins;$('#stampN').textContent=[...stamps].filter(id=>FOODS.some(f=>f.id===id)).length;const t=document.getElementById('stampT');if(t)t.textContent=FOODS.length;}
+function refreshHud(){const at=document.getElementById('achT');if(at)at.textContent=ACHIEVEMENTS.length;const qn=document.getElementById('questN');if(qn){const q=ensureQuest();qn.textContent=q.done.length;}const an=document.getElementById('achN');if(an)an.textContent=ACHIEVEMENTS.filter(a=>ach[a.id]).length;$('#coins').textContent=coins;$('#stampN').textContent=[...stamps].filter(id=>FOODS.some(f=>f.id===id)).length;const t=document.getElementById('stampT');if(t)t.textContent=FOODS.length;}
 let refillPending=false;
 function spend(n){coins-=n;refreshHud();save();
   if(coins<40&&!refillPending){refillPending=true;setTimeout(()=>{coins+=200;refreshHud();save();refillPending=false;
@@ -582,6 +583,31 @@ ui.setRiding=r=>{$('#prompt').hidden=true;$('#hint').style.opacity=r?'1':'0';$('
 function sync(){ui.started=started;ui.panel=panel;}
 ui.interact=id=>{interact(id);};
 ui.rideDone=rideDone;
+/* ---------------- 拍照模式 ---------------- */
+let photoUrl=null;
+function stampText(){const d=new Date(),z=n=>String(n).padStart(2,'0');return{label:`${d.getFullYear()}/${z(d.getMonth()+1)}/${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`,file:`moon-night-market-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.png`};}
+ui.photo=src=>{
+  // 必須在 WebGL 畫完的同一個畫格內 drawImage，所以這段是同步的
+  const W=src.width,H=src.height,pad=Math.round(Math.max(12,W*0.018)),strip=Math.round(Math.max(40,H*0.08));
+  const c=document.createElement('canvas');c.width=W+pad*2;c.height=H+pad+strip;const g=c.getContext('2d');
+  g.fillStyle='#f6ead2';g.fillRect(0,0,c.width,c.height);g.drawImage(src,pad,pad,W,H);
+  const st=stampText(),fs=Math.round(strip*0.42);
+  g.fillStyle='#b3261e';g.font=`700 ${fs}px "Noto Serif TC", serif`;g.textBaseline='middle';g.fillText('月光夜市',pad,pad+H+strip/2);
+  g.fillStyle='#5a4636';g.font=`${Math.round(fs*0.8)}px "LXGW WenKai TC", sans-serif`;g.textAlign='right';g.fillText(st.label,pad+W,pad+H+strip/2);
+  try{noise(.08,.25,3000,.7);tone(1800,.05,'square',.04,0,.02);}catch(e){}
+  const flash=$('#photoFlash');flash.hidden=false;flash.style.animation='none';void flash.offsetWidth;flash.style.animation='';setTimeout(()=>{flash.hidden=true;},450);
+  const done=blob=>{
+    if(!blob){toast('這次沒拍成功，再試一次看看。');return;}
+    if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=URL.createObjectURL(blob);
+    $('#photoImg').src=photoUrl;const a=$('#photoSave');a.href=photoUrl;a.download=st.file;
+    panel='photo';$('#photoPanel').hidden=false;$('#prompt').hidden=true;sync();unlock('photo');
+  };
+  if(c.toBlob)c.toBlob(done,'image/png');else{fetch(c.toDataURL('image/png')).then(r=>r.blob()).then(done,()=>done(null));}
+};
+function closePhoto(){panel=null;$('#photoPanel').hidden=true;sync();}
+$('#photoBtn').addEventListener('click',()=>{if(started&&!panel&&ui.onPhoto)ui.onPhoto();});
+$('#photoClose').addEventListener('click',closePhoto);
+$('#photoAgain').addEventListener('click',()=>{closePhoto();if(ui.onPhoto)setTimeout(ui.onPhoto,60);});
 ui.tipped=tipped;
 ui.setPrompt=s=>{
   near=s;const pr=$('#prompt');
@@ -596,7 +622,7 @@ ui.mgTick=dt=>{
   if(mgState==='play'){mg.update(dt);if(mg.done)showResult();}else mg.update(dt*0.5);
   mg.draw(mgX);$('#mgStatus').textContent=mg.status();
 };
-addEventListener('keydown',e=>{if(e.code==='Escape'){if(panel==='food')closeFood();else if(panel==='stamp')closeStamp();else if(panel==='ach')closeAch();else if(panel==='game')closeGame();}});
+addEventListener('keydown',e=>{if(e.code==='Escape'){if(panel==='food')closeFood();else if(panel==='stamp')closeStamp();else if(panel==='ach')closeAch();else if(panel==='photo')closePhoto();else if(panel==='game')closeGame();}});
 export function initUI(opt){
   refreshHud();
   const qb=$('#qualityBtn');qb.textContent='畫質：'+(opt.qLabel||(opt.high?'高':'低'));qb.onclick=()=>opt.onQuality();

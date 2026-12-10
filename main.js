@@ -99,7 +99,7 @@ function makeGLB(json, bin) {
 }
 // 下載進度（位元組）
 const prog = { loaded: 0, total: 0 };
-const AV = '?v=20261210o'; // 資產版本，更新模型時改這裡
+const AV = '?v=20261210p'; // 資產版本，更新模型時改這裡
 function showProgress(label) {
   const p = prog.total ? prog.loaded / prog.total : 0;
   bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
@@ -129,22 +129,30 @@ async function fetchText(url, label, estimate) {
   }
   throw lastErr;
 }
+// 貼圖狀態紀錄：測試時可在主控台輸入 __nm.textures() 查看
+const TEX = { ok: new Set(), retriedOk: new Map(), healed: new Set(), failed: new Map() };
+const texInflight = new Map(); // 同一張貼圖只發一次請求，多個模型共用結果
+function fetchOnce(url) { if (!texInflight.has(url)) texInflight.set(url, fetchRetry(url)); return texInflight.get(url); }
+function texSummary() {
+  const r = TEX.retriedOk.size, f = TEX.failed.size;
+  console.info(`貼圖載入完成：${TEX.ok.size} 張成功` + (r ? `（其中 ${r} 張重試後成功）` : '') + (f ? `，${f} 張暫缺、背景重試中` : '，沒有缺漏'));
+}
 async function fetchRetry(url, tries = 3, timeout = 10000) {
-  let err;
+  let err; const errs = [];
   for (let i = 0; i < tries; i++) {
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = ac ? setTimeout(() => ac.abort(), timeout) : 0;
-    try { const r = await fetch(url, { cache: 'force-cache', signal: ac ? ac.signal : undefined }); if (r.ok) { await r.arrayBuffer(); clearTimeout(timer); return true; } err = new Error(url + ' ' + r.status); }
-    catch (e) { err = e; }
+    try { const r = await fetch(url, { cache: 'force-cache', signal: ac ? ac.signal : undefined }); if (r.ok) { await r.arrayBuffer(); clearTimeout(timer); TEX.ok.add(url); if (i > 0) { TEX.retriedOk.set(url, errs.join(', ')); console.info(`貼圖重試成功（第 ${i + 1} 次）`, url, '先前：' + errs.join(', ')); } return true; } err = new Error(url + ' ' + r.status); errs.push(String(r.status)); }
+    catch (e) { err = e; errs.push(e.name === 'AbortError' ? 'timeout' : 'network'); }
     clearTimeout(timer);
     if (i < tries - 1) await new Promise(r => setTimeout(r, 800 + i * 1700));
   }
-  console.warn('貼圖抓不到，先略過、稍後在背景重試', url, err && err.message); return false;
+  TEX.failed.set(url, errs.join(', ')); console.warn('貼圖抓不到，先略過、稍後在背景重試', url, errs.join(', ')); return false;
 }
 // 回傳失敗的網址；整批最多等 25 秒，超過就把還沒好的當作失敗（之後略過該貼圖）
 async function prefetchImages(urls, conc = 6) {
   let i = 0; const ok = new Set();
-  const work = Promise.all(Array.from({ length: conc }, async () => { while (i < urls.length) { const u = urls[i++]; if (await fetchRetry(u)) ok.add(u); } }));
+  const work = Promise.all(Array.from({ length: conc }, async () => { while (i < urls.length) { const u = urls[i++]; if (await fetchOnce(u)) ok.add(u); } }));
   await Promise.race([work, new Promise(r => setTimeout(r, 25000))]);
   return new Set(urls.filter(u => !ok.has(u)));
 }
@@ -187,7 +195,7 @@ function healTextures(gltf, removed, imgUrls) {
         for (const prop of SLOT_PROPS[r.slot]) mat[prop] = t;
         mat.needsUpdate = true;
       }
-      console.info('貼圖背景補回', url); dirty = true;
+      TEX.failed.delete(url); TEX.healed.add(url); console.info('貼圖背景補回', url); dirty = true;
     }, delays[k]);
     attempt(0);
   });
@@ -1362,6 +1370,7 @@ const keys = {};
 addEventListener('keydown', e => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key) && ui.started && !ui.panel) e.preventDefault();
   keys[e.code] = true;
+  if (e.code === 'KeyP' && ui.started && !ui.panel) { photoReq = true; dirty = true; }
   if ((e.code === 'KeyE' || (e.key || '').toLowerCase() === 'e') && ui.started && !ui.panel) { if (riding) endRide(); else if (near) ui.interact(near.id); }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
@@ -1505,7 +1514,18 @@ function tick() {
   const camKey = camera.position.x.toFixed(2) + camera.position.z.toFixed(2) + camera.rotation.y.toFixed(3) + camera.rotation.x.toFixed(3);
   if (slowMode && !dirty && camKey === lastCam && T - lastRender < 3.0 && !riding) return;
   lastCam = camKey; lastRender = T; dirty = false;
+  if (photoReq) { photoReq = false; takePhoto(); return; }
   if (HIGH && !slowMode) composer.render(); else renderer.render(scene, camera);
+}
+/* ---------------- 拍照 ---------------- */
+// 在同一個畫格內渲染後立刻擷取（不需要 preserveDrawingBuffer）；省電模式下暫時提高解析度拍一張
+let photoReq = false;
+function takePhoto() {
+  const pr = renderer.getPixelRatio(), want = Math.max(pr, Math.min(devicePixelRatio || 1, MIN ? 1 : 1.5));
+  if (want !== pr) { renderer.setPixelRatio(want); if (HIGH) composer.setPixelRatio(want); }
+  if (HIGH && !slowMode) composer.render(); else renderer.render(scene, camera);
+  try { ui.photo(canvas); } catch (e) { console.warn('拍照失敗', e); ui.toast('這次沒拍成功，再試一次看看。'); }
+  if (want !== pr) { renderer.setPixelRatio(pr); if (HIGH) composer.setPixelRatio(pr); dirty = true; }
 }
 
 /* ---------------- 開始 ---------------- */
@@ -1527,6 +1547,7 @@ async function boot() {
     if (Object.keys(CHAR).length) { placeCharacters(); setupPerformers(); }
     else if (!FALLBACK) setTimeout(() => ui.toast('人物模型沒有載入成功，先讓你逛空蕩蕩的夜市。'), 3000);
     ui.onRide = onRideInteract;
+    ui.onPhoto = () => { photoReq = true; dirty = true; };
     ui.onAllStamps = startFireworks;
     loadTxt.textContent = '準備好了';
     bar.style.width = '100%';
@@ -1534,7 +1555,7 @@ async function boot() {
     $('#loading').hidden = true;
     // 其餘人物在背景載入，載到就加入人群
     // 背景依序：先廣場、再其餘人物（避免搶頻寬）
-    if (!FALLBACK) loadStallsB().then(() => loadRides()).then(() => loadChars(EXTRA_CHARS || CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人')).then(() => { if (Object.keys(CHAR).length) addWalkers(MAX_WALKERS); });
+    if (!FALLBACK) loadStallsB().then(() => loadRides()).then(() => loadChars(EXTRA_CHARS || CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人')).then(() => { if (Object.keys(CHAR).length) addWalkers(MAX_WALKERS); texSummary(); });
     clearTimeout(loadWatch);
   } catch (e) {
     console.error(e);
@@ -1543,5 +1564,5 @@ async function boot() {
   }
   tick();
 }
-window.__nm = { fireworks: () => startFireworks(), FW, burstAt: (x, y, z) => burst(new THREE.Vector3(x, y, z)), get stallsBReady() { return stallsBReady; }, get ridesReady() { return ridesReady; }, get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, endRide, open: id => ui.interact(id), get riding() { return riding; } };
+window.__nm = { textures: () => ({ loaded: TEX.ok.size, retriedThenOk: Object.fromEntries(TEX.retriedOk), healedInBackground: [...TEX.healed], stillMissing: Object.fromEntries(TEX.failed) }), fireworks: () => startFireworks(), FW, burstAt: (x, y, z) => burst(new THREE.Vector3(x, y, z)), get stallsBReady() { return stallsBReady; }, get ridesReady() { return ridesReady; }, get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, endRide, open: id => ui.interact(id), get riding() { return riding; } };
 boot();
