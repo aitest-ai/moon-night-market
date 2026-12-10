@@ -124,17 +124,17 @@ async function loadWorld() {
   const env = pmrem.fromEquirectangular(eq).texture; eq.dispose();
   scene.environment = env;
 
-  const parts = await Promise.all([loadModel('a/env.json', '載入街道', 6e6), loadModel('a/stalls.json', '載入街道', 12e6)]);
-  const root = new THREE.Group(); root.add(parts[0].scene, parts[1].scene);
+  const parts = await Promise.all([loadModel('a/env.json', '載入街道', 6e6), loadModel('a/stalls.json', '載入街道', 12e6), loadModel('a/rides.json', '載入街道', 3e6)]);
+  const root = new THREE.Group(); root.add(parts[0].scene, parts[1].scene, parts[2].scene);
   root.updateMatrixWorld(true);
   // 收集具名空物件
   root.traverse(o => {
     const n = o.name;
-    if (/^(Front|Boss|Light|Top|Pool)_/.test(n) || /^(LB|LanternLight|WinLight)/.test(n)) {
+    if (/^(Front|Boss|Light|Top|Pool|RideLight|Busker|GondolaPivot)_/.test(n) || /^(LB|LanternLight|WinLight)/.test(n)) {
       const v = new THREE.Vector3(); o.getWorldPosition(v);
       const key = n.replace(/_\d+$/, '').replace(/\d+$/, '');
       (P[key] = P[key] || []).push({ name: n, pos: v, obj: o });
-      if (/^(Front|Boss|Top|Light)_/.test(n)) P[n.replace(/(\D)\d+$/, '$1')] = { pos: v, obj: o };
+      if (/^(Front|Boss|Top|Light|RideLight|Busker)_/.test(n)) P[n.replace(/(\D)\d+$/, '$1')] = { pos: v, obj: o };
     }
   });
   // 材質調整
@@ -145,7 +145,9 @@ async function loadWorld() {
       m.envMapIntensity = 0.55;
       if (/Asphalt/.test(m.name)) { m.envMapIntensity = 1.4; m.roughness = 0.75; }
       if (/Stainless|FrameSteel/.test(m.name)) m.envMapIntensity = 1.0;
-      if (/BULB|TUBE/.test(m.name)) m.emissiveIntensity *= 0.3;
+      if (/RBULB/.test(m.name)) m.emissiveIntensity *= 0.8;
+      else if (/BULB|TUBE/.test(m.name)) m.emissiveIntensity *= 0.3;
+      if (/SpotLamp/.test(m.name)) m.emissiveIntensity *= 0.6;
       if (/LANTERN/.test(m.name)) m.emissiveIntensity *= 0.35;
       if (/COALS|EMBER/.test(m.name)) m.emissiveIntensity *= 0.5;
       if (m.transparent) m.depthWrite = false;
@@ -160,19 +162,33 @@ async function loadWorld() {
     if (o.isMesh && /^(Sign|Price|HSign|VSign)_/.test(o.name)) { signMeshes.push(o); keep.add(o); }
     if (o.isMesh && /^Water_goldfish/.test(o.name)) { water = o; keep.add(o); }
   });
-  mergeStatic(root, keep);
+  // 動畫節點：各自在自己的座標系合併
+  const anim = [];
+  root.traverse(o => { if (/^(Cup_\d|CupsRotor|FerrisRotor|GondolaTpl)/.test(o.name) && !o.isMesh) anim.push(o); });
+  const skip = new Set(anim);
+  for (const a of anim) { mergeStatic(a, keep, new Set(anim.filter(x => x !== a))); }
+  const calls = mergeStatic(root, keep, skip);
+  console.log('merged draw calls', calls);
   scene.add(root);
+  setupRides(root);
   makeSigns();
   makeWater();
   makeLights();
   makeSteam();
 }
 
-function mergeStatic(root, keep) {
+function insideSkip(o, root, skip) {
+  for (let p = o.parent; p && p !== root; p = p.parent) if (skip.has(p)) return true;
+  return false;
+}
+function mergeStatic(root, keep, skip = new Set()) {
   const groups = new Map();
   const remove = [];
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert();
+  const rel = new THREE.Matrix4();
   root.traverse(o => {
-    if (!o.isMesh || keep.has(o) || o.isSkinnedMesh) return;
+    if (!o.isMesh || keep.has(o) || o.isSkinnedMesh || insideSkip(o, root, skip)) return;
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     let g = o.geometry;
     const sets = mats.length > 1 && g.groups.length ? g.groups.map(gr => ({ start: gr.start, count: gr.count, m: mats[gr.materialIndex] })) : [{ start: 0, count: g.index ? g.index.count : g.attributes.position.count, m: mats[0] }];
@@ -184,7 +200,7 @@ function mergeStatic(root, keep) {
         const idx = g.index.array.slice(s.start, s.start + s.count);
         sub.setIndex(new THREE.BufferAttribute(idx, 1));
       }
-      const c = sub.clone(); c.applyMatrix4(o.matrixWorld);
+      const c = sub.clone(); c.applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld));
       for (const k of Object.keys(c.attributes)) if (!['position', 'normal', 'uv'].includes(k)) c.deleteAttribute(k);
       if (!c.attributes.uv) c.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(c.attributes.position.count * 2), 2));
       if (!c.attributes.normal) c.computeVertexNormals();
@@ -205,7 +221,7 @@ function mergeStatic(root, keep) {
     merged.add(mesh);
   }
   root.add(merged);
-  console.log('merged draw calls', merged.children.length);
+  return merged.children.length;
 }
 
 /* ---------------- 招牌 ---------------- */
@@ -267,6 +283,9 @@ function makeSigns() {
     const n = m.name;
     let tex = null, k = 1.25;
     if (n.startsWith('Sign_arch')) tex = neonSign('月光夜市', '#2a0808', '#fff1ec', '#ff4a3a');
+    else if (n.startsWith('Sign_ferris')) tex = neonSign('摩天輪', '#06121e', '#d8f4ff', '#22c7ff');
+    else if (n.startsWith('Sign_cups')) tex = neonSign('旋轉咖啡杯', '#1e061a', '#ffd6f0', '#ff3fb4');
+    else if (n.startsWith('Sign_busker')) tex = neonSign('街頭表演', '#1e1206', '#fff0c8', '#ffb000');
     else if (n.startsWith('Sign_fill')) { const kind = n.split('_')[2]; const nm = FILL_NAMES[kind] || '小攤'; tex = neonSign(nm, ...pick(NEON)); }
     else if (n.startsWith('Sign_')) { const id = n.slice(5); const s = STALLS.find(x => x.id === id); if (s) tex = neonSign(s.name, ...s.sign); }
     else if (n.startsWith('Price_')) {
@@ -283,7 +302,7 @@ function makeSigns() {
     tex.wrapS = THREE.RepeatWrapping; tex.repeat.x = 1;
     m.material = signMat(tex, k);
   }
-  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
+  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
   Promise.all([document.fonts.load(`900 80px "Noto Serif TC"`, allText), document.fonts.load(`700 40px "LXGW WenKai TC"`, allText)]).then(() => redraws.forEach(f => f())).catch(() => { });
 }
 
@@ -438,7 +457,171 @@ function addWalkers(count) {
 const fronts = () => Object.keys(P).filter(k => /^Front_/.test(k) && !Array.isArray(P[k])).map(k => P[k].pos);
 function pickTarget(n) {
   if (Math.random() < 0.4) { const f = pick(fronts()); n.stall = f; n.tx = f.x * 0.75; n.tz = f.z + rand(-0.8, 0.8); }
+  else if (Math.random() < 0.3) { n.stall = null; const p = pick([[0, -44], [2, -48], [-1, -52], [8, -50], [1, -60], [-9, -45], [9, -61]]); n.tx = p[0] + rand(-1, 1); n.tz = p[1] + rand(-1, 1); }
   else { n.stall = null; n.tx = rand(-2.3, 2.3); n.tz = rand(-31, 28); }
+}
+
+
+/* ---------------- 遊樂設施與街頭藝人 ---------------- */
+export const RIDES = [
+  { id: 'ferris', name: '摩天輪', type: 'ride', price: 40, says: '坐上去繞一圈，整條夜市都看得到喔！', item: '摩天輪一圈' },
+  { id: 'cups', name: '旋轉咖啡杯', type: 'ride', price: 30, says: '轉盤中間可以自己轉，小心頭暈！', item: '咖啡杯一回' },
+  { id: 'busker', name: '街頭表演', type: 'tip', price: 10, says: '謝謝大家來聽歌！', item: '打賞' },
+];
+const R = { rotor: null, gondolas: [], pivots: [], cupsRotor: null, cups: [], ferrisAng: 0 };
+let riding = null; // {kind, t, idx, total}
+const colliders = []; // {x,z,r}
+function setupRides(root) {
+  root.traverse(o => {
+    if (o.name === 'FerrisRotor') R.rotor = o;
+    if (o.name === 'CupsRotor') R.cupsRotor = o;
+    if (/^Cup_\d/.test(o.name) && !o.isMesh) R.cups.push(o);
+    if (/^GondolaPivot_\d+/.test(o.name)) R.pivots.push(o);
+  });
+  R.pivots.sort((a, b) => parseInt(a.name.split('_')[1]) - parseInt(b.name.split('_')[1]));
+  let tpl = null; root.traverse(o => { if (o.name === 'GondolaTpl') tpl = o; });
+  if (tpl) {
+    const cols = ['#ff5a4a', '#ffb02e', '#3fc1ff', '#7bd65a', '#c77dff', '#ff6fb5', '#ffe14d', '#4de0c0'];
+    R.pivots.forEach((pv, i) => {
+      const g = tpl.clone(true);
+      g.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; o.material = ms.map(m => { if (/GondolaBody/.test(m.name)) { const c = m.clone(); c.color.set(cols[i % cols.length]); return c; } return m; }); if (o.material.length === 1) o.material = o.material[0]; } });
+      scene.add(g); R.gondolas.push(g);
+    });
+    tpl.visible = false;
+  }
+  const add = (pos, col, I, d) => { const l = new THREE.PointLight(col, I, d, 2); l.position.copy(pos); scene.add(l); };
+  for (const k of ['RideLight_ferris', 'RideLight_cups', 'RideLight_busker']) if (P[k]) add(P[k].pos, k.includes('busker') ? '#ffe2b0' : '#ffd0e8', k.includes('busker') ? 9 : 10, 18);
+  // 廣場路燈的暖光
+  for (const [x, z] of [[-10.5, -44], [11, -47], [-11, -58], [0, -45], [1, -58]]) add(new THREE.Vector3(x, 5, z), '#ffc58a', 7, 16);
+  // 碰撞：咖啡杯圍欄、摩天輪月台、舞台
+  const c = P.Front_cups, f = P.Front_ferris, b = P.Busker_pos;
+  if (R.cupsRotor) { const v = new THREE.Vector3(); R.cupsRotor.getWorldPosition(v); colliders.push({ x: v.x, z: v.z, r: 6.4 }); }
+  if (R.rotor) { const v = new THREE.Vector3(); R.rotor.getWorldPosition(v); for (let k = -2; k <= 2; k++) colliders.push({ x: v.x + k * 1.8, z: v.z + 1.4, r: 1.6 }); }
+  if (b) colliders.push({ x: b.pos.x, z: b.pos.z, r: 2.3 });
+}
+function updateRides(dt) {
+  if (R.rotor) {
+    R.ferrisAng += dt * (TAU / 60);
+    R.rotor.rotation.z = R.ferrisAng;
+    R.rotor.updateMatrixWorld(true);
+    R.pivots.forEach((pv, i) => { const g = R.gondolas[i]; if (!g) return; pv.getWorldPosition(g.position); g.rotation.z = Math.sin(T * 0.8 + i) * 0.03; });
+  }
+  if (R.cupsRotor) {
+    R.cupsRotor.rotation.y += dt * 0.55;
+    R.cups.forEach((c, i) => { c.rotation.y += dt * (1.2 + (i % 3) * 0.5) * (i % 2 ? 1 : -1); });
+  }
+}
+// ---- 搭乘 ----
+const rideBtn = document.createElement('button');
+rideBtn.className = 'chip'; rideBtn.textContent = '下車'; rideBtn.hidden = true;
+Object.assign(rideBtn.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', bottom: 'calc(env(safe-area-inset-bottom,0px) + 28px)', fontSize: '18px', padding: '10px 24px' });
+document.getElementById('app').appendChild(rideBtn);
+rideBtn.addEventListener('click', () => endRide());
+function startRide(kind) {
+  if (kind === 'ferris' && R.pivots.length) {
+    // 找現在最低的車廂
+    let best = 0, by = 1e9; const v = new THREE.Vector3();
+    R.pivots.forEach((pv, i) => { pv.getWorldPosition(v); if (v.y < by) { by = v.y; best = i; } });
+    riding = { kind, idx: best, t: 0, total: 60, back: { x: player.x, z: player.z, yaw: player.yaw } };
+    R.gondolas[best].visible = false; player.pitch = 0.12; player.yaw = Math.PI;
+    ui.toast('車廂慢慢升起來了，拖曳畫面可以四處看。');
+  } else if (kind === 'cups' && R.cups.length) {
+    riding = { kind, idx: (Math.random() * R.cups.length) | 0, t: 0, total: 32, back: { x: player.x, z: player.z, yaw: player.yaw } };
+    player.pitch = 0.05; ui.toast('咖啡杯轉起來了！');
+  } else return;
+  rideBtn.hidden = false; ui.setRiding(true);
+}
+function endRide() {
+  if (!riding) return;
+  if (riding.kind === 'ferris' && R.gondolas[riding.idx]) R.gondolas[riding.idx].visible = true;
+  const b = riding.back; player.x = b.x; player.z = b.z; player.yaw = b.yaw; player.pitch = 0.02;
+  riding = null; rideBtn.hidden = true; ui.setRiding(false);
+}
+const rideCam = new THREE.Vector3();
+function rideCamera(dt) {
+  riding.t += dt;
+  if (riding.kind === 'ferris') {
+    const g = R.gondolas[riding.idx]; rideCam.copy(g.position); rideCam.y -= 0.9; rideCam.z += 1.1;
+    camera.position.copy(rideCam);
+  } else {
+    const c = R.cups[riding.idx]; c.getWorldPosition(rideCam); rideCam.y += 1.55;
+    camera.position.copy(rideCam);
+    player.yaw += dt * 1.1; // 跟著杯子轉
+  }
+  camera.rotation.y = player.yaw; camera.rotation.x = -player.pitch;
+  if (riding.t > riding.total) { endRide(); ui.toast('到站囉，歡迎再來！'); }
+}
+// ---- 街頭藝人：撥弦合成（Karplus-Strong）----
+let busker = null, buskerGain = null, buskerTimer = 0, songStep = 0, waveT = 0;
+const CHORDS = [[48, 55, 64, 67], [45, 52, 60, 64], [41, 48, 57, 60], [43, 50, 59, 62]]; // C Am F G
+const MELODY = [64, 67, 69, 67, 64, 62, 60, 62, 64, 64, 62, 60, 57, 60, 62, 64];
+function pluck(midi, t, vel, dur = 1.6) {
+  const a = ui.audio(); if (!a.AC || !buskerGain) return;
+  const AC = a.AC, f = 440 * Math.pow(2, (midi - 69) / 12);
+  const N = Math.round(AC.sampleRate / f), len = Math.round(AC.sampleRate * dur);
+  const buf = AC.createBuffer(1, len, AC.sampleRate), d = buf.getChannelData(0);
+  const ring = new Float32Array(N); for (let i = 0; i < N; i++) ring[i] = Math.random() * 2 - 1;
+  let idx = 0;
+  for (let i = 0; i < len; i++) { const nx = (idx + 1) % N; const v = ring[idx]; ring[idx] = (v + ring[nx]) * 0.498; d[i] = v; idx = nx; }
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const g = AC.createGain(); g.gain.value = vel;
+  src.connect(g); g.connect(buskerGain); src.start(t);
+}
+function buskerMusic(dt) {
+  const a = ui.audio(); if (!a.AC || !busker) return;
+  if (!buskerGain) { buskerGain = a.AC.createGain(); buskerGain.gain.value = 0; const lp = a.AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3200; buskerGain.connect(lp); lp.connect(a.master); }
+  const d = Math.hypot(busker.o.position.x - camera.position.x, busker.o.position.z - camera.position.z);
+  const target = clamp(1 - (d - 3) / 16, 0, 1) * 0.55;
+  buskerGain.gain.setTargetAtTime(target, a.AC.currentTime, 0.3);
+  if (target < 0.01) return;
+  buskerTimer -= dt;
+  if (buskerTimer <= 0) {
+    buskerTimer = 0.32; // 八分音符
+    const t = a.AC.currentTime + 0.05, bar = Math.floor(songStep / 8) % 4, ch = CHORDS[bar], beat = songStep % 8;
+    pluck(ch[[0, 2, 1, 3, 2, 1, 3, 2][beat]] , t, beat === 0 ? 0.55 : 0.32);
+    if (beat % 2 === 0) pluck(MELODY[(songStep / 2) % MELODY.length | 0] + 12, t + 0.01, 0.22, 1.0);
+    songStep++;
+  }
+}
+function setupBusker() {
+  const b = P.Busker_pos; if (!b || !Object.keys(CHAR).length) return;
+  const who = CHAR.studentm ? 'studentm' : Object.keys(CHAR)[0];
+  busker = spawn(who); busker.o.position.copy(b.pos); busker.o.position.y = b.pos.y;
+  const f = P.Front_busker.pos; busker.o.rotation.y = Math.atan2(f.x - b.pos.x, f.z - b.pos.z);
+  play(busker, 'Idle', 0);
+  // 圍觀的人
+  const names = Object.keys(CHAR);
+  for (let i = 0; i < 4; i++) {
+    const ch = spawn(names[(i + 2) % names.length]);
+    const a = -0.9 + i * 0.6, r = 3.2 + (i % 2) * 0.8;
+    const dir = Math.atan2(f.x - b.pos.x, f.z - b.pos.z) + a;
+    ch.o.position.set(b.pos.x + Math.sin(dir) * r, 0, b.pos.z + Math.cos(dir) * r);
+    ch.o.rotation.y = Math.atan2(b.pos.x - ch.o.position.x, b.pos.z - ch.o.position.z);
+    play(ch, 'Idle', 0); ch.mixer.update(Math.random() * 3);
+    bosses.push(ch); // 只做動畫更新
+  }
+}
+function tipBusker() {
+  if (!ui.trySpend(10)) return;
+  if (busker) { play(busker, 'Wave', 0.25); waveT = 2.6; }
+  ui.toast('你打賞了 <strong>$10</strong>，歌手笑著跟你揮手：「謝謝！下一首送給你！」');
+  songStep = 0;
+}
+function onRideInteract(id) {
+  const r = RIDES.find(x => x.id === id); if (!r) return false;
+  if (r.type === 'tip') { tipBusker(); return true; }
+  if (!ui.trySpend(r.price)) return true;
+  startRide(id); return true;
+}
+function pushOut(x, z) {
+  for (const c of colliders) { const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz); if (d < c.r && d > 1e-4) { x = c.x + dx / d * c.r; z = c.z + dz / d * c.r; } }
+  return [x, z];
+}
+function clampWalk(x, z) {
+  z = clamp(z, -63, 33);
+  const half = z < -40.5 ? 12 : (z < -38.5 ? 6 : STREET.xHalf);
+  x = clamp(x, -half, half);
+  return pushOut(x, z);
 }
 
 /* ---------------- 操作 ---------------- */
@@ -447,7 +630,7 @@ const keys = {};
 addEventListener('keydown', e => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key) && ui.started && !ui.panel) e.preventDefault();
   keys[e.code] = true;
-  if ((e.code === 'KeyE' || (e.key || '').toLowerCase() === 'e') && ui.started && !ui.panel && near) ui.interact(near.id);
+  if ((e.code === 'KeyE' || (e.key || '').toLowerCase() === 'e') && ui.started && !ui.panel) { if (riding) endRide(); else if (near) ui.interact(near.id); }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
@@ -475,7 +658,10 @@ function tick() {
   requestAnimationFrame(tick);
   const dt = Math.min(clock.getDelta(), 0.05); T += dt;
   if (ui.panel === 'game') { ui.mgTick(dt); return; }
-  if (ui.started && !ui.panel) {
+  updateRides(dt);
+  if (ui.started) buskerMusic(dt);
+  if (waveT > 0) { waveT -= dt; if (waveT <= 0 && busker) play(busker, 'Idle', 0.4); }
+  if (ui.started && !ui.panel && !riding) {
     let mx = 0, mz = 0;
     if (keys.KeyW || keys.ArrowUp) mz += 1; if (keys.KeyS || keys.ArrowDown) mz -= 1;
     if (keys.KeyA) mx -= 1; if (keys.KeyD) mx += 1;
@@ -487,11 +673,14 @@ function tick() {
       const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
       player.x += (-sy * mz + cy * mx) * sp * dt; player.z += (-cy * mz - sy * mx) * sp * dt; player.bob += dt * 8.5 * Math.min(1, len);
     }
-    player.x = clamp(player.x, -STREET.xHalf, STREET.xHalf); player.z = clamp(player.z, STREET.zMin, STREET.zMax);
+    [player.x, player.z] = clampWalk(player.x, player.z);
   }
   if (!ui.started) player.yaw = Math.sin(T * 0.1) * 0.22;
-  camera.position.set(player.x, 1.62 + Math.sin(player.bob) * 0.03, player.z);
-  camera.rotation.y = player.yaw; camera.rotation.x = -player.pitch;
+  if (riding) rideCamera(dt);
+  else {
+    camera.position.set(player.x, 1.62 + Math.sin(player.bob) * 0.03, player.z);
+    camera.rotation.y = player.yaw; camera.rotation.x = -player.pitch;
+  }
 
   // 路人
   for (const n of npcs) {
@@ -499,6 +688,7 @@ function tick() {
     if (n.wait > 0) {
       n.wait -= dt; play(ch, 'Idle', 0.4);
       if (n.stall) ch.o.rotation.y = lerpAngle(ch.o.rotation.y, Math.atan2((n.stall.x > 0 ? 6 : -6) - n.x, 0), dt * 3);
+      else if (busker && Math.hypot(n.x - busker.o.position.x, n.z - busker.o.position.z) < 7) ch.o.rotation.y = lerpAngle(ch.o.rotation.y, Math.atan2(busker.o.position.x - n.x, busker.o.position.z - n.z), dt * 3);
       if (n.wait <= 0) pickTarget(n);
     } else {
       const dx = n.tx - n.x, dz = n.tz - n.z, d = Math.hypot(dx, dz);
@@ -508,7 +698,8 @@ function tick() {
         let vx = dx / d * n.sp, vz = dz / d * n.sp;
         const px = n.x - player.x, pz = n.z - player.z, pd = Math.hypot(px, pz); if (pd < 1.2) { vx += px / pd * 1.4; vz += pz / pd * 1.4; }
         for (const o of npcs) { if (o === n) continue; const ox = n.x - o.x, oz = n.z - o.z, od = ox * ox + oz * oz; if (od < 0.6 && od > 1e-4) { const k = 1 / Math.sqrt(od); vx += ox * k * 0.5; vz += oz * k * 0.5; } }
-        n.x = clamp(n.x + vx * dt, -3.0, 3.0); n.z = clamp(n.z + vz * dt, -32, 30);
+        const nz = clamp(n.z + vz * dt, -61, 30), half = nz < -40.5 ? 11 : 3.0;
+        [n.x, n.z] = pushOut(clamp(n.x + vx * dt, -half, half), nz);
         ch.o.rotation.y = lerpAngle(ch.o.rotation.y, Math.atan2(vx, vz), dt * 5);
       }
     }
@@ -540,7 +731,7 @@ function tick() {
 
   // 互動提示
   near = null; let best = 2.4;
-  if (ui.started && !ui.panel) for (const s of STALLS) { const f = P['Front_' + s.id]; if (!f) continue; const d = Math.hypot(f.pos.x - player.x, f.pos.z - player.z); if (d < best) { best = d; near = s; } }
+  if (ui.started && !ui.panel && !riding) for (const s of [...STALLS, ...RIDES]) { const f = P['Front_' + s.id]; if (!f) continue; const d = Math.hypot(f.pos.x - player.x, f.pos.z - player.z); if (d < (s.type === 'ride' || s.type === 'tip' ? 3.2 : best)) { best = d; near = s; } }
   ui.setPrompt(near);
   // 老闆說話
   talker = null; let td = 6;
@@ -566,6 +757,8 @@ async function boot() {
     await loadChars(FIRST_CHARS, '載入人物');
     if (!Object.keys(CHAR).length) throw new Error('人物模型都沒有載入成功');
     placeCharacters();
+    setupBusker();
+    ui.onRide = onRideInteract;
     loadTxt.textContent = '準備好了';
     bar.style.width = '100%';
     $('#startBtn').disabled = false; $('#startBtn').textContent = '進場逛逛';
@@ -579,5 +772,5 @@ async function boot() {
   }
   tick();
 }
-window.__nm = { P, scene, camera, player, renderer, bosses, npcs };
+window.__nm = { P, scene, camera, player, renderer, bosses, npcs, R, startRide, get riding() { return riding; } };
 boot();

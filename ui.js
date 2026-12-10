@@ -114,7 +114,7 @@ let started=false,panel=null;
 let near=null;
 $('#actBtn').addEventListener('click',()=>{if(near)interact(near.id);});
 function interact(id){
-  const d=STALLS.find(x=>x.id===id);if(!d)return;
+  const d=STALLS.find(x=>x.id===id);if(!d){if(ui.onRide)ui.onRide(id);return;}
   if(d.type==='food')openFood({def:d});else openGame(d);
 }
 let curFood=null;
@@ -438,11 +438,15 @@ function DartGame(){
 function shade(hex){const n=parseInt(hex.slice(1),16),r=(n>>16)*.55|0,g=((n>>8)&255)*.55|0,b=(n&255)*.55|0;return`rgb(${r},${g},${b})`;}
 
 export const ui={started:false,panel:null,mgResize:()=>{if(mg)mgResize();}};
+ui.toast=toast;
+ui.trySpend=n=>{if(coins<n){toast('錢不夠了，先去吃點東西或玩遊戲賺一點吧。');return false;}spend(n);sfx.coin();return true;};
+ui.audio=()=>({AC,master});
+ui.setRiding=r=>{$('#prompt').hidden=true;$('#hint').style.opacity=r?'1':'0';$('#hint').textContent=r?(isTouch?'拖曳畫面四處看・按「下車」離開':'拖曳轉頭四處看・按 E 或「下車」離開'):$('#hint').textContent;};
 function sync(){ui.started=started;ui.panel=panel;}
 ui.interact=id=>{interact(id);};
 ui.setPrompt=s=>{
   near=s;const pr=$('#prompt');
-  if(s){pr.hidden=false;$('#promptName').textContent=s.name;$('#actText').textContent=s.type==='food'?`點一份（$${s.price}）`:`玩${s.name}（$${s.price}）`;$('#actBtn').querySelector('kbd').hidden=isTouch;}
+  if(s){pr.hidden=false;$('#promptName').textContent=s.name;$('#actText').textContent=s.type==='food'?`點一份（$${s.price}）`:s.type==='ride'?`搭乘（$${s.price}）`:s.type==='tip'?`打賞（$${s.price}）`:`玩${s.name}（$${s.price}）`;$('#actBtn').querySelector('kbd').hidden=isTouch;}
   else pr.hidden=true;
 };
 ui.bubble=(text,x,y)=>{const b=$('#bubble');if(!text){b.hidden=true;return;}b.hidden=false;b.textContent=text;b.style.left=x+'px';b.style.top=(y-6)+'px';};
