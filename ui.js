@@ -584,7 +584,9 @@ function sync(){ui.started=started;ui.panel=panel;}
 ui.interact=id=>{interact(id);};
 ui.rideDone=rideDone;
 /* ---------------- 拍照模式 ---------------- */
-let photoUrl=null;
+let photoUrl=null,photoBlob=null,photoName='',dlApi=null;
+// 在 artifact 檢視器裡一般下載連結會被擋，改用平台的 downloads；其他地方（GitHub Pages）用一般連結
+try{if(window.claude&&window.claude.use)window.claude.use('downloads').then(d=>{dlApi=d;},()=>{});}catch(e){}
 function stampText(){const d=new Date(),z=n=>String(n).padStart(2,'0');return{label:`${d.getFullYear()}/${z(d.getMonth()+1)}/${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`,file:`moon-night-market-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.png`};}
 ui.photo=src=>{
   // 必須在 WebGL 畫完的同一個畫格內 drawImage，所以這段是同步的
@@ -598,7 +600,7 @@ ui.photo=src=>{
   const flash=$('#photoFlash');flash.hidden=false;flash.style.animation='none';void flash.offsetWidth;flash.style.animation='';setTimeout(()=>{flash.hidden=true;},450);
   const done=blob=>{
     if(!blob){toast('這次沒拍成功，再試一次看看。');return;}
-    if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=URL.createObjectURL(blob);
+    if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=URL.createObjectURL(blob);photoBlob=blob;photoName=st.file;
     $('#photoImg').src=photoUrl;const a=$('#photoSave');a.href=photoUrl;a.download=st.file;
     panel='photo';$('#photoPanel').hidden=false;$('#prompt').hidden=true;sync();unlock('photo');
   };
@@ -607,6 +609,15 @@ ui.photo=src=>{
 function closePhoto(){panel=null;$('#photoPanel').hidden=true;sync();}
 $('#photoBtn').addEventListener('click',()=>{if(started&&!panel&&ui.onPhoto)ui.onPhoto();});
 $('#photoClose').addEventListener('click',closePhoto);
+$('#photoSave').addEventListener('click',e=>{
+  if(!dlApi||!photoBlob)return; // 交給一般下載連結
+  e.preventDefault();
+  dlApi.save({filename:photoName,data:photoBlob}).then(()=>toast('照片存好了。'),err=>{
+    const c=err&&err.code;if(c==='declined')return;
+    if(c==='rate_limited')toast('存檔視窗已經開著，稍等一下再試。');
+    else toast('這裡沒辦法直接存檔，請在照片上按右鍵（手機長按）另存。');
+  });
+});
 $('#photoAgain').addEventListener('click',()=>{closePhoto();if(ui.onPhoto)setTimeout(ui.onPhoto,60);});
 ui.tipped=tipped;
 ui.setPrompt=s=>{
