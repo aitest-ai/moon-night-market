@@ -87,7 +87,7 @@ function makeGLB(json, bin) {
 }
 // 下載進度（位元組）
 const prog = { loaded: 0, total: 0 };
-const AV = '?v=20261210e'; // 資產版本，更新模型時改這裡
+const AV = '?v=20261210h'; // 資產版本，更新模型時改這裡
 function showProgress(label) {
   const p = prog.total ? prog.loaded / prog.total : 0;
   bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
@@ -214,7 +214,7 @@ async function loadWorld() {
   });
   // 動畫節點：各自在自己的座標系合併
   const anim = [];
-  root.traverse(o => { if (/^(Cup_\d|CupsRotor|FerrisRotor|GondolaTpl)/.test(o.name) && !o.isMesh) anim.push(o); });
+  root.traverse(o => { if (/^(Cup_\d|CupsRotor|FerrisRotor|GondolaTpl|CarouselRotor|Horse_\d+$)/.test(o.name) && !o.isMesh) anim.push(o); });
   const skip = new Set(anim);
   for (const a of anim) { mergeStatic(a, keep, new Set(anim.filter(x => x !== a))); }
   const calls = mergeStatic(root, keep, skip);
@@ -411,6 +411,7 @@ function makeSigns() {
     if (n.startsWith('Sign_arch')) tex = neonSign('月光夜市', '#2a0808', '#fff1ec', '#ff4a3a');
     else if (n.startsWith('Sign_ferris')) tex = neonSign('摩天輪', '#06121e', '#d8f4ff', '#22c7ff');
     else if (n.startsWith('Sign_cups')) tex = neonSign('旋轉咖啡杯', '#1e061a', '#ffd6f0', '#ff3fb4');
+    else if (n.startsWith('Sign_carousel')) tex = neonSign('旋轉木馬', '#1a0a20', '#fff0d0', '#ffb000');
     else if (n.startsWith('Sign_busker')) tex = neonSign('街頭表演', '#1e1206', '#fff0c8', '#ffb000');
     else if (n.startsWith('Sign_') && STALLS.find(x => x.id === n.slice(5))) { const s = STALLS.find(x => x.id === n.slice(5)); tex = neonSign(s.name, ...s.sign); }
     else if (n.startsWith('Sign_fill')) { const kind = n.split('_')[2]; const nm = FILL_NAMES[kind] || '小攤'; tex = neonSign(nm, ...pick(NEON)); }
@@ -428,7 +429,7 @@ function makeSigns() {
     tex.wrapS = THREE.RepeatWrapping; tex.repeat.x = 1;
     m.material = signMat(tex, k);
   }
-  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演推幣機現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
+  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演推幣機旋轉木馬雜耍魔術現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
   Promise.all([document.fonts.load(`900 80px "Noto Serif TC"`, allText), document.fonts.load(`700 40px "LXGW WenKai TC"`, allText)]).then(() => redraws.forEach(f => f())).catch(() => { });
 }
 
@@ -586,7 +587,7 @@ function addWalkers(count) {
 const fronts = () => Object.keys(P).filter(k => /^Front_/.test(k) && !Array.isArray(P[k])).map(k => P[k].pos);
 function pickTarget(n) {
   if (Math.random() < 0.4) { const f = pick(fronts()); n.stall = f; n.tx = f.x * 0.75; n.tz = f.z + rand(-0.8, 0.8); }
-  else if (Math.random() < 0.3) { n.stall = null; const p = pick([[0, -44], [2, -48], [-1, -52], [8, -50], [1, -60], [-9, -45], [9, -61]]); n.tx = p[0] + rand(-1, 1); n.tz = p[1] + rand(-1, 1); }
+  else if (Math.random() < 0.3) { n.stall = null; const p = pick([[0, -42.5], [2.5, -42.3], [-1, -52], [-1, -60.4], [-9, -45], [3, -40.8], [-2, -60.2]]); n.tx = p[0] + rand(-1, 1); n.tz = p[1] + rand(-1, 1); }
   else { n.stall = null; n.tx = rand(-2.3, 2.3); n.tz = rand(-31, 28); }
 }
 
@@ -618,8 +619,11 @@ export const RIDES = [
   { id: 'ferris', name: '摩天輪', type: 'ride', price: 40, says: '坐上去繞一圈，整條夜市都看得到喔！', item: '摩天輪一圈' },
   { id: 'cups', name: '旋轉咖啡杯', type: 'ride', price: 30, says: '轉盤中間可以自己轉，小心頭暈！', item: '咖啡杯一回' },
   { id: 'busker', name: '街頭表演', type: 'tip', price: 10, says: '謝謝大家來聽歌！', item: '打賞' },
+  { id: 'carousel', name: '旋轉木馬', type: 'ride', price: 30, says: '挑一匹喜歡的馬，坐好囉！', item: '木馬一回' },
+  { id: 'juggler', name: '雜耍表演', type: 'tip', price: 10, says: '看我三顆球不落地！', item: '打賞' },
+  { id: 'magician', name: '街頭魔術', type: 'tip', price: 10, says: '注意看，帽子裡有東西喔～', item: '打賞' },
 ];
-const R = { rotor: null, gondolas: [], pivots: [], cupsRotor: null, cups: [], ferrisAng: 0 };
+const R = { rotor: null, gondolas: [], pivots: [], cupsRotor: null, cups: [], ferrisAng: 0, carRotor: null, horses: [] };
 let riding = null; // {kind, t, idx, total}
 const colliders = []; // {x,z,r}
 function setupRides(root) {
@@ -628,7 +632,10 @@ function setupRides(root) {
     if (o.name === 'CupsRotor') R.cupsRotor = o;
     if (/^Cup_\d/.test(o.name) && !o.isMesh) R.cups.push(o);
     if (/^GondolaPivot_\d+/.test(o.name)) R.pivots.push(o);
+    if (o.name === 'CarouselRotor') R.carRotor = o;
+    if (/^Horse_\d+$/.test(o.name)) R.horses.push(o);
   });
+  R.horses.forEach(h => { h.userData.baseY = h.position.y; });
   R.pivots.sort((a, b) => parseInt(a.name.split('_')[1]) - parseInt(b.name.split('_')[1]));
   let tpl = null; root.traverse(o => { if (o.name === 'GondolaTpl') tpl = o; });
   if (tpl) {
@@ -649,6 +656,8 @@ function setupRides(root) {
   if (R.cupsRotor) { const v = new THREE.Vector3(); R.cupsRotor.getWorldPosition(v); colliders.push({ x: v.x, z: v.z, r: 6.4 }); }
   if (R.rotor) { const v = new THREE.Vector3(); R.rotor.getWorldPosition(v); for (let k = -2; k <= 2; k++) colliders.push({ x: v.x + k * 1.8, z: v.z + 1.4, r: 1.6 }); }
   if (b) colliders.push({ x: b.pos.x, z: b.pos.z, r: 2.3 });
+  if (R.carRotor) { const v = new THREE.Vector3(); R.carRotor.getWorldPosition(v); colliders.push({ x: v.x, z: v.z, r: 5.1 }); }
+  if (P.RideLight_carousel) add(P.RideLight_carousel.pos, '#ffd8a8', 10, 14);
 }
 function updateRides(dt) {
   if (R.rotor) {
@@ -656,6 +665,10 @@ function updateRides(dt) {
     R.rotor.rotation.z = R.ferrisAng;
     R.rotor.updateMatrixWorld(true);
     R.pivots.forEach((pv, i) => { const g = R.gondolas[i]; if (!g) return; pv.getWorldPosition(g.position); g.rotation.z = Math.sin(T * 0.8 + i) * 0.03; });
+  }
+  if (R.carRotor) {
+    R.carRotor.rotation.y += dt * 0.45;
+    R.horses.forEach((h, i) => { h.position.y = h.userData.baseY + Math.sin(T * 1.8 + i * 1.3) * 0.16; });
   }
   if (R.cupsRotor) {
     R.cupsRotor.rotation.y += dt * 0.55;
@@ -676,6 +689,9 @@ function startRide(kind) {
     riding = { kind, idx: best, t: 0, total: 60, back: { x: player.x, z: player.z, yaw: player.yaw } };
     R.gondolas[best].visible = false; player.pitch = 0.12; player.yaw = Math.PI;
     ui.toast('車廂慢慢升起來了，拖曳畫面可以四處看。');
+  } else if (kind === 'carousel' && R.horses.length) {
+    riding = { kind, idx: (Math.random() * R.horses.length) | 0, t: 0, total: 35, back: { x: player.x, z: player.z, yaw: player.yaw } };
+    player.pitch = 0.05; ui.toast('木馬開始轉了，音樂響起來囉！');
   } else if (kind === 'cups' && R.cups.length) {
     riding = { kind, idx: (Math.random() * R.cups.length) | 0, t: 0, total: 32, back: { x: player.x, z: player.z, yaw: player.yaw } };
     player.pitch = 0.05; ui.toast('咖啡杯轉起來了！');
@@ -694,6 +710,9 @@ function rideCamera(dt) {
   if (riding.kind === 'ferris') {
     const g = R.gondolas[riding.idx]; rideCam.copy(g.position); rideCam.y -= 0.9; rideCam.z += 1.1;
     camera.position.copy(rideCam);
+  } else if (riding.kind === 'carousel') {
+    const h = R.horses[riding.idx]; h.getWorldPosition(rideCam); rideCam.y += 0.85;
+    camera.position.copy(rideCam); player.yaw += dt * 0.45;
   } else {
     const c = R.cups[riding.idx]; c.getWorldPosition(rideCam); rideCam.y += 1.55;
     camera.position.copy(rideCam);
@@ -760,7 +779,7 @@ function tipBusker() {
 }
 function onRideInteract(id) {
   const r = RIDES.find(x => x.id === id); if (!r) return false;
-  if (r.type === 'tip') { tipBusker(); return true; }
+  if (r.type === 'tip') { if (id === 'juggler') tipJuggler(); else if (id === 'magician') tipMagician(); else tipBusker(); return true; }
   if (!ui.trySpend(r.price)) return true;
   startRide(id); return true;
 }
@@ -773,6 +792,149 @@ function clampWalk(x, z) {
   const half = z < -40.5 ? 12 : (z < -38.5 ? 6 : STREET.xHalf);
   x = clamp(x, -half, half);
   return pushOut(x, z);
+}
+
+/* ---------------- 雜耍與魔術 ---------------- */
+const PERF = { jug: null, mag: null, balls: [], high: 0, dove: null, sparks: [], cards: null, cardT: -1, trickT: 4, waveT: 0, beat: 0, step: 0 };
+const JUG_POS = new THREE.Vector3(1.5, 0, -44.6), MAG_POS = new THREE.Vector3(-1.2, 0, -63.0);
+function standSign(text, glow, pos, rotY) {
+  const g = new THREE.Group(); g.position.copy(pos); g.rotation.y = rotY; scene.add(g);
+  const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.4, 8), new THREE.MeshStandardMaterial({ color: '#222', metalness: 0.6, roughness: 0.4 })); leg.position.y = 0.7; g.add(leg);
+  const sg = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.3), signMat(neonSign(text, '#120a18', '#fff', glow, 512, 140), 1.3)); sg.position.y = 1.5; g.add(sg);
+  const back = sg.clone(); back.rotation.y = Math.PI; g.add(back);
+  return g;
+}
+function crowdAround(center, facing, n, names) {
+  for (let i = 0; i < n; i++) {
+    const ch = spawn(names[(i + 3) % names.length]);
+    const a = facing + (-0.8 + i * (1.6 / Math.max(1, n - 1))), r = 2.4 + (i % 2) * 0.6;
+    ch.o.position.set(center.x + Math.sin(a) * r, 0, center.z + Math.cos(a) * r);
+    ch.o.rotation.y = Math.atan2(center.x - ch.o.position.x, center.z - ch.o.position.z);
+    play(ch, 'Idle', 0); ch.mixer.update(Math.random() * 3); bosses.push(ch);
+  }
+}
+function setupPerformers() {
+  const names = Object.keys(CHAR); if (!names.length) return;
+  // 雜耍：手往前（Cook 姿勢），三顆球在雙手之間交叉拋接
+  const jw = CHAR.sportf ? 'sportf' : names[0];
+  PERF.jug = spawn(jw); PERF.jug.o.position.copy(JUG_POS); PERF.jug.o.rotation.y = 0; play(PERF.jug, 'Cook', 0);
+  PERF.jug.handL = PERF.jug.o.getObjectByName('hand_l'); PERF.jug.handR = PERF.jug.o.getObjectByName('hand_r');
+  const cols = ['#ff3b30', '#ffcc00', '#34c7ff'];
+  for (const c of cols) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.045, 14, 10), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.6, roughness: 0.3 })); scene.add(b); PERF.balls.push(b); }
+  const rug = new THREE.Mesh(new THREE.CircleGeometry(1.1, 32), new THREE.MeshStandardMaterial({ color: '#7a1f2e', roughness: 0.9 })); rug.rotation.x = -Math.PI / 2; rug.position.set(JUG_POS.x, 0.012, JUG_POS.z); scene.add(rug);
+  const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.12, 20, 1, true), new THREE.MeshStandardMaterial({ color: '#3a2a1a', side: THREE.DoubleSide })); hat.position.set(JUG_POS.x + 0.7, 0.06, JUG_POS.z + 0.8); scene.add(hat);
+  standSign('雜耍表演', '#3fd0ff', new THREE.Vector3(JUG_POS.x - 1.4, 0, JUG_POS.z + 0.3), 0);
+  crowdAround(JUG_POS, 0, 3, names);
+  P.Front_juggler = { pos: new THREE.Vector3(JUG_POS.x, 0, JUG_POS.z + 2.1) };
+  colliders.push({ x: JUG_POS.x, z: JUG_POS.z, r: 0.9 });
+  // 魔術：桌子、高帽、魔杖
+  const mw = CHAR.midm ? 'midm' : names[names.length - 1];
+  PERF.mag = spawn(mw); PERF.mag.o.position.copy(MAG_POS); PERF.mag.o.rotation.y = 0; play(PERF.mag, 'Idle', 0);
+  const t = new THREE.Group(); t.position.set(MAG_POS.x + 0.15, 0, MAG_POS.z + 0.7); scene.add(t);
+  const cloth = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 0.8, 32, 1, true), new THREE.MeshStandardMaterial({ color: '#4a148c', roughness: 0.8, side: THREE.DoubleSide })); cloth.position.y = 0.4; t.add(cloth);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.03, 32), new THREE.MeshStandardMaterial({ color: '#2a0a4a', roughness: 0.6 })); top.position.y = 0.81; t.add(top);
+  const trim = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.012, 6, 40), new THREE.MeshStandardMaterial({ color: '#d9a53a', metalness: 1, roughness: 0.3 })); trim.rotation.x = Math.PI / 2; trim.position.y = 0.82; t.add(trim);
+  const black = new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.4 });
+  const hb = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.22, 24), black); hb.position.y = 0.94; t.add(hb);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.012, 24), black); brim.position.y = 0.83; t.add(brim);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.112, 0.04, 24, 1, true), new THREE.MeshStandardMaterial({ color: '#b3261e' })); band.position.y = 0.87; t.add(band);
+  const wand = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.32, 8), black); wand.rotation.z = Math.PI / 2; wand.position.set(0.25, 0.84, 0.1); t.add(wand);
+  PERF.hatPos = new THREE.Vector3(t.position.x, 1.06, t.position.z);
+  standSign('街頭魔術', '#ff3fb4', new THREE.Vector3(MAG_POS.x + 1.4, 0, MAG_POS.z + 0.2), 0);
+  crowdAround(MAG_POS, 0, 3, names);
+  P.Front_magician = { pos: new THREE.Vector3(MAG_POS.x, 0, MAG_POS.z + 2.3) };
+  colliders.push({ x: MAG_POS.x + 0.15, z: MAG_POS.z + 0.5, r: 1.0 });
+  // 白鴿與撲克牌
+  const dove = new THREE.Group(); const wm = new THREE.MeshStandardMaterial({ color: '#f8f8f4', roughness: 0.6, side: THREE.DoubleSide });
+  const db = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), wm); db.scale.set(0.8, 0.8, 1.4); dove.add(db);
+  const dh = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), wm); dh.position.set(0, 0.05, 0.09); dove.add(dh);
+  const wg = new THREE.PlaneGeometry(0.22, 0.09); wg.translate(0.11, 0, 0); wg.rotateX(-Math.PI / 2);
+  const wL = new THREE.Mesh(wg, wm), wR = new THREE.Mesh(wg, wm); wR.rotation.y = Math.PI; dove.add(wL, wR); dove.userData = { wL, wR, t: -1 }; dove.visible = false; scene.add(dove);
+  PERF.dove = dove;
+  const cards = new THREE.Group(); const cardTex = canvasTex(128, 180, (g, w, h) => { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.strokeStyle = '#b3261e'; g.lineWidth = 6; g.strokeRect(8, 8, w - 16, h - 16); g.fillStyle = '#b3261e'; g.font = '900 70px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('♥', w / 2, h / 2); });
+  for (let i = 0; i < 7; i++) { const c = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.13), new THREE.MeshStandardMaterial({ map: cardTex, side: THREE.DoubleSide })); c.userData.i = i; cards.add(c); }
+  cards.visible = false; scene.add(cards); PERF.cards = cards;
+}
+const _hl = new THREE.Vector3(), _hr = new THREE.Vector3();
+function updatePerformers(dt) {
+  const j = PERF.jug;
+  if (j) {
+    const near = Math.hypot(j.o.position.x - camera.position.x, j.o.position.z - camera.position.z) < 30;
+    if (near && j.handL && j.handR) {
+      j.handL.getWorldPosition(_hl); j.handR.getWorldPosition(_hr); _hl.y += 0.05; _hr.y += 0.05;
+      if (PERF.high > 0) PERF.high -= dt;
+      const peak = PERF.high > 0 ? 1.7 : 0.75, speed = PERF.high > 0 ? 0.9 : 1.35;
+      PERF.balls.forEach((b, i) => {
+        const s = (T * speed + i * 2 / 3) % 2, u = s < 1 ? s : s - 1, a = s < 1 ? _hl : _hr, c = s < 1 ? _hr : _hl;
+        b.position.lerpVectors(a, c, u); b.position.y += 4 * u * (1 - u) * peak; b.visible = true;
+      });
+    } else PERF.balls.forEach(b => b.visible = false);
+  }
+  if (PERF.mag) {
+    PERF.trickT -= dt;
+    if (PERF.trickT <= 0) magicTrick();
+    if (PERF.waveT > 0) { PERF.waveT -= dt; if (PERF.waveT <= 0) play(PERF.mag, 'Idle', 0.4); }
+    const d = PERF.dove;
+    if (d.userData.t >= 0) {
+      d.userData.t += dt; const k = d.userData.t;
+      d.position.set(PERF.hatPos.x + Math.sin(k * 1.3) * k * 0.6, PERF.hatPos.y + k * 1.4 + Math.sin(k * 6) * 0.05, PERF.hatPos.z + k * 1.2);
+      d.rotation.y = Math.atan2(Math.cos(k * 1.3) * 0.6, 1.2);
+      const f = Math.sin(k * 22) * 0.9; d.userData.wL.rotation.z = f; d.userData.wR.rotation.z = -f;
+      if (k > 4) { d.visible = false; d.userData.t = -1; }
+    }
+    for (const sp of PERF.sparks) { sp.t += dt; sp.m.position.addScaledVector(sp.v, dt); sp.v.y -= 1.5 * dt; sp.m.material.opacity = Math.max(0, 1 - sp.t / 1.2); }
+    for (let i = PERF.sparks.length - 1; i >= 0; i--) if (PERF.sparks[i].t > 1.2) { scene.remove(PERF.sparks[i].m); PERF.sparks.splice(i, 1); }
+    if (PERF.cardT >= 0) {
+      PERF.cardT += dt; const k = PERF.cardT, c = PERF.cards; c.visible = true;
+      c.position.set(PERF.hatPos.x, PERF.hatPos.y + 0.35 + Math.min(k, 1) * 0.3, PERF.hatPos.z);
+      c.children.forEach(cd => { const a = (cd.userData.i - 3) * 0.28 * Math.min(1, k * 2); cd.position.set(Math.sin(a) * 0.16, Math.cos(a) * 0.16 - 0.16, cd.userData.i * 0.002); cd.rotation.z = -a; });
+      c.rotation.y = k * 1.2; if (k > 3.2) { c.visible = false; PERF.cardT = -1; }
+    }
+  }
+}
+const sparkGeo = new THREE.SphereGeometry(0.018, 6, 4);
+function magicTrick() {
+  PERF.trickT = 7 + Math.random() * 3;
+  if (!PERF.mag) return;
+  play(PERF.mag, 'Wave', 0.25); PERF.waveT = 2.2;
+  if (Math.random() < 0.6 && PERF.dove.userData.t < 0) { PERF.dove.visible = true; PERF.dove.userData.t = 0; }
+  else PERF.cardT = 0;
+  for (let i = 0; i < 26; i++) { const c = pick(['#fff4b0', '#ffd23a', '#ff8ad8', '#8ae0ff']); const m = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: c, transparent: true })); m.position.copy(PERF.hatPos); scene.add(m); const a = Math.random() * TAU; PERF.sparks.push({ m, t: 0, v: new THREE.Vector3(Math.cos(a) * rand(0.3, 0.9), rand(0.8, 1.8), Math.sin(a) * rand(0.3, 0.9)) }); }
+  const d = Math.hypot(PERF.mag.o.position.x - camera.position.x, PERF.mag.o.position.z - camera.position.z);
+  if (d < 12 && ui.started) {
+    const a = ui.audio();
+    if (a.AC) [1568, 2093, 2637, 3136].forEach((f, i) => { const o = a.AC.createOscillator(), g = a.AC.createGain(); o.type = 'sine'; o.frequency.value = f; const t = a.AC.currentTime + i * 0.07; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06 * (1 - d / 12) + 0.0002, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6); o.connect(g); g.connect(a.master); o.start(t); o.stop(t + 0.7); });
+  }
+}
+function tipJuggler() { if (!ui.trySpend(10)) return; PERF.high = 3.5; ui.toast('你打賞了 <strong>$10</strong>，雜耍藝人把球拋得超高：「謝謝老闆！」'); }
+function tipMagician() { if (!ui.trySpend(10)) return; PERF.trickT = 0; ui.toast('你打賞了 <strong>$10</strong>，魔術師對你眨眨眼，馬上再變一次！'); }
+// 雜耍的鼓聲、魔術的神祕長音（依距離調整音量）
+let perfGain = null, padNodes = null;
+function performerAudio(dt) {
+  const a = ui.audio(); if (!a.AC || !PERF.jug) return;
+  const AC = a.AC;
+  if (!perfGain) { perfGain = AC.createGain(); perfGain.gain.value = 0; perfGain.connect(a.master); }
+  const dj = Math.hypot(JUG_POS.x - camera.position.x, JUG_POS.z - camera.position.z);
+  const vj = clamp(1 - (dj - 3) / 14, 0, 1) * 0.5;
+  perfGain.gain.setTargetAtTime(vj, AC.currentTime, 0.3);
+  if (vj > 0.01) {
+    PERF.beat -= dt;
+    if (PERF.beat <= 0) {
+      PERF.beat = 0.25; PERF.step = (PERF.step + 1) % 8; const step = PERF.step, t = AC.currentTime + 0.03;
+      if (step % 4 === 0 || step === 6) { const o = AC.createOscillator(), g = AC.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(50, t + 0.18); g.gain.setValueAtTime(0.7, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.22); o.connect(g); g.connect(perfGain); o.start(t); o.stop(t + 0.25); }
+      const len = AC.sampleRate * 0.05 | 0, buf = AC.createBuffer(1, len, AC.sampleRate), ch = buf.getChannelData(0); for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      const src = AC.createBufferSource(); src.buffer = buf; const hp = AC.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6000; const g = AC.createGain(); g.gain.value = step % 2 ? 0.12 : 0.22; src.connect(hp); hp.connect(g); g.connect(perfGain); src.start(t);
+    }
+  }
+  const dm = Math.hypot(MAG_POS.x - camera.position.x, MAG_POS.z - camera.position.z);
+  const vm = clamp(1 - (dm - 3) / 12, 0, 1) * 0.08;
+  if (!padNodes && vm > 0.005) {
+    const g = AC.createGain(); g.gain.value = 0; const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+    const os = [220, 261.6, 329.6, 220.8].map((f, i) => { const o = AC.createOscillator(); o.type = i === 3 ? 'triangle' : 'sawtooth'; o.frequency.value = f / 2; o.connect(lp); o.start(); return o; });
+    const lfo = AC.createOscillator(), lg = AC.createGain(); lfo.frequency.value = 0.15; lg.gain.value = 400; lfo.connect(lg); lg.connect(lp.frequency); lfo.start();
+    lp.connect(g); g.connect(a.master); padNodes = { g, os };
+  }
+  if (padNodes) padNodes.g.gain.setTargetAtTime(vm, AC.currentTime, 0.4);
 }
 
 /* ---------------- 操作 ---------------- */
@@ -809,11 +971,12 @@ const STREET = { xHalf: 2.7, zMin: -33, zMax: 33 };
 const bootAt = performance.now();
 let slowMode = false, slowStreak = 0, lastFrameAt = performance.now(), lastRender = -1, dirty = true, lastCam = '';
 function enterSlow(quiet) {
-  slowMode = true; renderer.setPixelRatio(0.35); resize();
+  slowMode = true; renderer.setPixelRatio(0.35); resize(); dirty = true;
   scene.fog.density = Math.max(scene.fog.density, 0.05); camera.far = 40; camera.updateProjectionMatrix();
   if (!quiet) ui.toast('畫面算得很吃力，已切換成<strong>省電顯示</strong>：解析度降低，只在你移動或轉頭時更新畫面。');
 }
 addEventListener('pointermove', () => { dirty = true; }, { passive: true });
+addEventListener('resize', () => { dirty = true; });
 addEventListener('keydown', () => { dirty = true; });
 function tick() {
   requestAnimationFrame(tick);
@@ -832,7 +995,8 @@ function tick() {
     return;
   }
   updateRides(dt);
-  if (ui.started) buskerMusic(dt);
+  if (ui.started) { buskerMusic(dt); performerAudio(dt); }
+  updatePerformers(dt);
   if (waveT > 0) { waveT -= dt; if (waveT <= 0 && busker) play(busker, 'Idle', 0.4); }
   if (ui.started && !ui.panel && !riding) {
     let mx = 0, mz = 0;
@@ -940,7 +1104,7 @@ async function boot() {
   try {
     await loadWorld();
     if (!FALLBACK) await loadChars(FIRST_CHARS, '載入人物');
-    if (Object.keys(CHAR).length) { placeCharacters(); setupBusker(); }
+    if (Object.keys(CHAR).length) { placeCharacters(); setupBusker(); setupPerformers(); }
     else if (!FALLBACK) setTimeout(() => ui.toast('人物模型沒有載入成功，先讓你逛空蕩蕩的夜市。'), 3000);
     ui.onRide = onRideInteract;
     loadTxt.textContent = '準備好了';
