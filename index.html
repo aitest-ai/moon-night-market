@@ -1,0 +1,182 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>[hidden]{display:none!important}html,body{margin:0}</style></head><body>
+<title>月光夜市</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&family=Noto+Serif+TC:wght@900&display=swap">
+<style>
+/* 夜市街頭：全螢幕 3D 街景，HUD 像攤位招牌與手寫價目板 */
+:root{
+  --night:#120d1f;
+  --night-2:#1d1530;
+  --lantern:#e8432f;
+  --bulb:#ffc861;
+  --neon:#3fe0c5;
+  --paper:#f6ead2;
+  --ink:#2a1712;
+  --ink-soft:#6b4a3c;
+  --font-sign:"Noto Serif TC","Songti TC","PMingLiU",serif;
+  --font-body:"LXGW WenKai TC","Kaiti TC","DFKai-SB","PingFang TC","Microsoft JhengHei",sans-serif;
+  color-scheme:dark;
+}
+html,body{height:100%;overflow:hidden;background:var(--night);color:var(--paper);font-family:var(--font-body)}
+#app{position:fixed;inset:0;overflow:hidden;background:var(--night)}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+[hidden]{display:none!important}
+button{font-family:var(--font-body);cursor:pointer}
+button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
+
+#hud{position:absolute;left:0;right:0;top:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+  padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 0;pointer-events:none}
+#hud>*{pointer-events:auto}
+.wallet{display:flex;align-items:center;gap:8px;background:rgba(18,13,31,.72);border:1px solid rgba(255,200,97,.45);
+  border-radius:999px;padding:6px 14px 6px 8px;font-size:18px;font-variant-numeric:tabular-nums;backdrop-filter:blur(4px)}
+.coin{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3b0,#ffc861 45%,#b8801e);box-shadow:0 0 10px rgba(255,200,97,.6)}
+.wallet b{color:var(--bulb);font-weight:700}
+.chip{background:rgba(18,13,31,.72);border:1px solid rgba(246,234,210,.25);color:var(--paper);border-radius:999px;
+  padding:7px 14px;font-size:15px;backdrop-filter:blur(4px)}
+.chip b{color:var(--lantern)}
+.spacer{flex:1}
+
+#bubble{position:absolute;transform:translate(-50%,-100%);max-width:min(240px,60vw);background:var(--paper);color:var(--ink);
+  padding:8px 12px;border-radius:14px;font-size:16px;line-height:1.4;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+#bubble::after{content:"";position:absolute;left:50%;bottom:-8px;margin-left:-8px;border:8px solid transparent;border-bottom:0;border-top-color:var(--paper)}
+
+#prompt{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 28px);
+  display:flex;flex-direction:column;align-items:center;gap:6px}
+#promptName{font-family:var(--font-sign);font-size:15px;letter-spacing:.2em;color:var(--bulb);text-shadow:0 0 8px rgba(255,200,97,.7)}
+#actBtn{background:var(--lantern);color:#fff;border:0;border-radius:999px;padding:12px 26px;font-size:19px;font-weight:700;
+  box-shadow:0 0 0 3px rgba(255,255,255,.15),0 8px 24px rgba(232,67,47,.45)}
+#actBtn kbd{font-family:var(--font-body);background:rgba(0,0,0,.25);border-radius:6px;padding:1px 7px;margin-right:6px;font-size:14px}
+
+#joy{position:absolute;left:28px;bottom:calc(env(safe-area-inset-bottom,0px) + 28px);width:120px;height:120px;border-radius:50%;
+  border:2px solid rgba(246,234,210,.3);background:rgba(18,13,31,.35);pointer-events:none}
+#joyKnob{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:rgba(246,234,210,.5)}
+#hint{position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 64px);font-size:14px;
+  color:rgba(246,234,210,.8);background:rgba(18,13,31,.6);padding:6px 14px;border-radius:999px;white-space:nowrap;transition:opacity .8s}
+
+#toast{position:absolute;left:50%;top:32%;transform:translate(-50%,-50%);display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none;width:min(420px,calc(100% - 32px))}
+.toast{background:rgba(18,13,31,.88);border:1px solid rgba(255,200,97,.5);padding:12px 18px;border-radius:14px;font-size:17px;line-height:1.5;
+  text-align:center;animation:toastIn .35s ease-out,toastOut .5s ease-in forwards 3s}
+.toast strong{color:var(--bulb)}
+@keyframes toastIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes toastOut{to{opacity:0;transform:translateY(-10px)}}
+
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px}
+.overlay[hidden]{display:none!important}
+
+/* 進場畫面 */
+#start{background:radial-gradient(ellipse at 50% 35%,rgba(232,67,47,.18),transparent 60%),rgba(12,8,22,.62);flex-direction:column;gap:22px;text-align:center}
+.neon{font-family:var(--font-sign);font-size:clamp(56px,15vw,120px);line-height:1;letter-spacing:.08em;color:#fff1ec;
+  text-shadow:0 0 6px #fff,0 0 18px var(--lantern),0 0 42px var(--lantern),0 0 80px rgba(232,67,47,.6);animation:flicker 5s infinite}
+@keyframes flicker{0%,92%,100%{opacity:1}93%{opacity:.55}94%{opacity:1}96%{opacity:.7}97%{opacity:1}}
+.tagline{font-size:18px;line-height:1.7;max-width:30em;color:rgba(246,234,210,.9);text-wrap:balance}
+.big-btn:disabled{opacity:.55;cursor:wait}
+#loading{display:flex;flex-direction:column;align-items:center;gap:8px;width:min(320px,80vw)}
+.loadtrack{width:100%;height:6px;border-radius:3px;background:rgba(246,234,210,.15);overflow:hidden}
+#loadBar{height:100%;width:0;background:var(--bulb);transition:width .3s}
+#loadTxt{margin:0;font-size:14px;color:rgba(246,234,210,.75)}
+.big-btn{background:var(--bulb);color:var(--ink);border:0;border-radius:999px;padding:14px 40px;font-size:22px;font-weight:700;
+  box-shadow:0 0 30px rgba(255,200,97,.45)}
+.controls{font-size:14px;color:rgba(246,234,210,.65);line-height:1.8}
+
+/* 價目板 */
+.board{background:var(--paper);color:var(--ink);border-radius:6px;width:min(400px,100%);padding:22px 22px 18px;
+  box-shadow:0 0 0 6px #7a3b22,0 0 0 8px #3b1a0e,0 20px 50px rgba(0,0,0,.6);display:flex;flex-direction:column;gap:14px;
+  background-image:repeating-linear-gradient(0deg,transparent 0 33px,rgba(42,23,18,.06) 33px 34px)}
+.board h2{margin:0;font-family:var(--font-sign);font-size:30px;color:#b3261e;letter-spacing:.12em;text-align:center}
+.board .says{margin:0;font-size:17px;color:var(--ink-soft);text-align:center;line-height:1.5}
+.menu-row{display:flex;align-items:baseline;gap:10px;font-size:24px;font-weight:700;padding:6px 0;border-bottom:2px dashed rgba(42,23,18,.25)}
+.menu-row .dots{flex:1}
+.menu-row .price{color:#b3261e;font-variant-numeric:tabular-nums}
+.board .note{margin:0;font-size:15px;color:var(--ink-soft);text-align:center}
+.row-btns{display:flex;gap:10px}
+.row-btns button{flex:1;border:0;border-radius:10px;padding:12px;font-size:18px;font-weight:700}
+.btn-red{background:#c8321f;color:#fff}
+.btn-red:disabled{background:#b9a99a;color:#efe5d8;cursor:not-allowed}
+.btn-plain{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px rgba(42,23,18,.3)}
+
+/* 集章卡 */
+.stamps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stamp{aspect-ratio:1;max-width:100%;border:2px dashed rgba(42,23,18,.3);border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:15px;text-align:center;position:relative;color:var(--ink-soft);padding:6px;line-height:1.2}
+.stamp.got{border:3px solid #c8321f;color:#c8321f;font-weight:700;transform:rotate(-8deg)}
+.stamp.got::after{content:"吃過";position:absolute;bottom:10%;font-size:11px;letter-spacing:.2em;font-family:var(--font-sign)}
+
+/* 小遊戲 */
+#gamePanel{padding:0;background:#0b0814}
+#mgCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.mg-top{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:12px;padding:calc(env(safe-area-inset-top,0px) + 10px) 16px 10px;
+  background:linear-gradient(rgba(11,8,20,.85),rgba(11,8,20,0));pointer-events:none}
+.mg-top>*{pointer-events:auto}
+#mgTitle{font-family:var(--font-sign);font-size:22px;letter-spacing:.15em;color:var(--bulb)}
+#mgStatus{flex:1;font-size:16px;font-variant-numeric:tabular-nums;color:var(--paper);min-width:0}
+#mgCard{position:relative}
+.rules{margin:0;padding-left:1.2em;font-size:16px;line-height:1.7;color:var(--ink)}
+.result-num{font-family:var(--font-sign);font-size:46px;color:#b3261e;text-align:center;margin:0}
+
+@media (prefers-reduced-motion:reduce){.neon{animation:none}.toast{animation:none}}
+</style>
+
+<div id="app">
+  <canvas id="scene"></canvas>
+
+  <div id="hud">
+    <div class="wallet" aria-label="錢包"><span class="coin"></span>NT$ <b id="coins">300</b></div>
+    <button class="chip" id="stampBtn">小吃集章 <b id="stampN">0</b>/9</button>
+    <span class="spacer"></span>
+    <button class="chip" id="qualityBtn">畫質：高</button>
+    <button class="chip" id="muteBtn">聲音：開</button>
+  </div>
+  <div id="hint">WASD／方向鍵走路　按住拖曳轉頭　E 跟老闆互動</div>
+  <div id="bubble" hidden></div>
+  <div id="prompt" hidden>
+    <span id="promptName"></span>
+    <button id="actBtn"><kbd>E</kbd><span id="actText">點餐</span></button>
+  </div>
+  <div id="joy" hidden><div id="joyKnob"></div></div>
+  <div id="toast"></div>
+
+  <div id="foodPanel" class="overlay" hidden>
+    <div class="board" role="dialog" aria-labelledby="foodName">
+      <h2 id="foodName"></h2>
+      <p class="says" id="foodSays"></p>
+      <div class="menu-row"><span id="foodItem"></span><span class="dots"></span><span class="price" id="foodPrice"></span></div>
+      <p class="note" id="foodNote"></p>
+      <div class="row-btns">
+        <button class="btn-plain" id="foodClose">先不用</button>
+        <button class="btn-red" id="foodBuy">買一份</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="stampPanel" class="overlay" hidden>
+    <div class="board" role="dialog" aria-labelledby="stampTitle">
+      <h2 id="stampTitle">小吃集章卡</h2>
+      <p class="says" id="stampSays">九攤都吃過，就是月光夜市美食家。</p>
+      <div class="stamps" id="stampGrid"></div>
+      <div class="row-btns"><button class="btn-red" id="stampClose">收起來</button></div>
+    </div>
+  </div>
+
+  <div id="gamePanel" class="overlay" hidden>
+    <canvas id="mgCanvas"></canvas>
+    <div class="mg-top">
+      <span id="mgTitle"></span>
+      <span id="mgStatus"></span>
+      <button class="chip" id="mgExit">離開攤位</button>
+    </div>
+    <div id="mgCard" class="board"></div>
+  </div>
+
+  <div id="start" class="overlay">
+    <div class="neon">月光夜市</div>
+    <p class="tagline">一條台式夜市街，九攤小吃、三種夜市遊戲。<br>口袋裡有 300 元，慢慢逛。</p>
+    <button class="big-btn" id="startBtn" disabled>載入中…</button>
+    <div id="loading"><div class="loadtrack"><div id="loadBar"></div></div><p id="loadTxt">準備中…</p></div>
+    <p class="controls" id="ctrlText">電腦：WASD／方向鍵走路，按住滑鼠拖曳轉頭，E 互動<br>手機：左下搖桿走路，右半邊拖曳轉頭</p>
+  </div>
+</div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="main.js"></script>
+</body></html>
