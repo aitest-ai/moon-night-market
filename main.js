@@ -159,8 +159,8 @@ async function loadWorld() {
   }
   ui.games3d = makeGames({ env, sfx: ui.sfx, isTouch, lite: LITE });
 
-  // 三個模型各自載入：任何一個失敗都用程式產生的簡易版代替
-  const urls = [['env', A + 'env.json' + AV, 6e6], ['stalls', A + 'stalls.json' + AV, 12e6], ['rides', A + 'rides.json' + AV, 3e6]];
+  // 街景與攤位各自載入：任何一個失敗都用程式產生的簡易版代替（廣場遊樂設施進場後才背景載入）
+  const urls = [['env', A + 'env.json' + AV, 6e6], ['stalls', A + 'stalls.json' + AV, 12e6]];
   const res = FALLBACK ? urls.map(() => ({ status: 'rejected', reason: '簡易版' })) : await Promise.allSettled(urls.map(u => loadModel(u[1], '載入街道', u[2])));
   const root = new THREE.Group();
   const failed = [];
@@ -168,6 +168,18 @@ async function loadWorld() {
   if (failed.includes('env')) buildFallbackEnv(root);
   if (failed.includes('stalls')) buildFallbackStalls(root);
   if (failed.length && !FALLBACK) setTimeout(() => ui.toast('部分模型沒有載入成功，已改用簡易版顯示。'), 2500);
+  processRoot(root);
+  buildPusherMachine();
+  makeSigns();
+  makeWater();
+  makeLights();
+  if (!MIN) makeSteam();
+  if (MIN) { scene.fog.density = 0.045; camera.far = 55; camera.updateProjectionMatrix(); }
+}
+
+// 收集具名節點、調材質、保留招牌與動畫節點、合併靜態網格；回傳這批新招牌
+function processRoot(root) {
+  const newSigns = [];
   root.updateMatrixWorld(true);
   // 收集具名空物件
   root.traverse(o => {
@@ -202,12 +214,12 @@ async function loadWorld() {
   root.traverse(o => {
     if (/^Lantern/.test(o.name) && !o.isMesh) { lanterns.push({ g: o, ph: Math.random() * 6 }); o.traverse(c => keep.add(c)); }
     if (/^(Sign|Price|HSign|VSign)_/.test(o.name)) {
-      if (o.isMesh) { o.userData.signKey = o.name; signMeshes.push(o); keep.add(o); }
+      if (o.isMesh) { o.userData.signKey = o.name; signMeshes.push(o); newSigns.push(o); keep.add(o); }
       else if (o.userData && o.userData.sw) {
         // 壓縮後網格被合併，依節點與尺寸重建招牌平面
         const geo = new THREE.PlaneGeometry(o.userData.sw, o.userData.sh); geo.rotateX(-Math.PI / 2);
         const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#111' }));
-        m.userData.signKey = o.name; m.userData.nativeUV = true; o.add(m); signMeshes.push(m); keep.add(m);
+        m.userData.signKey = o.name; m.userData.nativeUV = true; o.add(m); signMeshes.push(m); newSigns.push(m); keep.add(m);
       }
     }
     if (o.isMesh && /^Water_goldfish/.test(o.name)) { water = o; keep.add(o); }
@@ -235,13 +247,27 @@ async function loadWorld() {
     scene.add(water);
   }
   scene.add(root);
-  setupRides(root);
-  buildPusherMachine();
-  makeSigns();
-  makeWater();
-  makeLights();
-  if (!MIN) makeSteam();
-  if (MIN) { scene.fog.density = 0.045; camera.far = 55; camera.updateProjectionMatrix(); }
+  return newSigns;
+}
+
+// 廣場：進場後背景載入，載完自動加入
+let ridesReady = false, ridesLoading = false, gateToastAt = -99;
+async function loadRides() {
+  if (ridesLoading || ridesReady || FALLBACK) return;
+  ridesLoading = true;
+  for (let attempt = 0; attempt < 3 && !ridesReady; attempt++) {
+    try {
+      const g = await loadModel(A + 'rides.json' + AV, '載入廣場', 3e6);
+      const root = g.scene;
+      const signs = processRoot(root);
+      makeSigns(signs);
+      setupRides(root);
+      if (Object.keys(CHAR).length) setupBusker();
+      ridesReady = true; dirty = true;
+      if (ui.started) ui.toast('街尾廣場的<strong>摩天輪、咖啡杯、旋轉木馬</strong>準備好了，往前走就到了！');
+    } catch (e) { console.warn('廣場載入失敗，稍後重試', e); await new Promise(r => setTimeout(r, 3000 * (attempt + 1))); }
+  }
+  ridesLoading = false;
 }
 
 
@@ -403,9 +429,9 @@ function planarUV(mesh) {
   for (let i = 0; i < p.count; i++) { uv[i * 2] = (us[i] - u0) / ((u1 - u0) || 1); uv[i * 2 + 1] = (vs[i] - v0) / ((v1 - v0) || 1); }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
-function makeSigns() {
-  let hi = 0;
-  for (const m of signMeshes) {
+let signHi = 0;
+function makeSigns(list = signMeshes) {
+  for (const m of list) {
     const n = m.userData.signKey || m.name;
     let tex = null, k = 1.25;
     if (n.startsWith('Sign_arch')) tex = neonSign('月光夜市', '#2a0808', '#fff1ec', '#ff4a3a');
@@ -421,7 +447,7 @@ function makeSigns() {
       else { const kind = (n.split('_')[2] || ''); tex = priceBoard(FILL_NAMES[kind] || '歡迎參觀', '慢慢看・不用客氣'); }
       k = 0.75;
     }
-    else if (n.startsWith('HSign_')) { tex = neonSign(SHOP_NAMES[hi++ % SHOP_NAMES.length], '#f4efe4', '#9a1b1b', '#ffffff'); k = 0.6; }
+    else if (n.startsWith('HSign_')) { tex = neonSign(SHOP_NAMES[signHi++ % SHOP_NAMES.length], '#f4efe4', '#9a1b1b', '#ffffff'); k = 0.6; }
     else if (n.startsWith('VSign_')) { const txt = (n.split('_')[2] || '').replace(/\d+$/, '') || '旅社'; const c = pick(NEON); tex = vertSign(txt, '#120a18', c[2]); k = 1.2; }
     if (!tex) continue;
     if (!m.userData.nativeUV) planarUV(m);
@@ -587,7 +613,7 @@ function addWalkers(count) {
 const fronts = () => Object.keys(P).filter(k => /^Front_/.test(k) && !Array.isArray(P[k])).map(k => P[k].pos);
 function pickTarget(n) {
   if (Math.random() < 0.4) { const f = pick(fronts()); n.stall = f; n.tx = f.x * 0.75; n.tz = f.z + rand(-0.8, 0.8); }
-  else if (Math.random() < 0.3) { n.stall = null; const p = pick([[0, -42.5], [2.5, -42.3], [-1, -52], [-1, -60.4], [-9, -45], [3, -40.8], [-2, -60.2]]); n.tx = p[0] + rand(-1, 1); n.tz = p[1] + rand(-1, 1); }
+  else if (ridesReady && Math.random() < 0.3) { n.stall = null; const p = pick([[0, -42.5], [2.5, -42.3], [-1, -52], [-1, -60.4], [-9, -45], [3, -40.8], [-2, -60.2]]); n.tx = p[0] + rand(-1, 1); n.tz = p[1] + rand(-1, 1); }
   else { n.stall = null; n.tx = rand(-2.3, 2.3); n.tz = rand(-31, 28); }
 }
 
@@ -788,7 +814,11 @@ function pushOut(x, z) {
   return [x, z];
 }
 function clampWalk(x, z) {
-  z = clamp(z, -63, 33);
+  z = clamp(z, ridesReady ? -63 : -38.6, 33);
+  if (!ridesReady && z <= -38.55 && T - gateToastAt > 6 && ui.started) {
+    gateToastAt = T;
+    ui.toast(FALLBACK ? '簡易版沒有廣場，先逛逛攤位吧。' : '街尾廣場還在準備中（遊樂設施載入中），先逛逛攤位，好了會通知你！');
+  }
   const half = z < -40.5 ? 12 : (z < -38.5 ? 6 : STREET.xHalf);
   x = clamp(x, -half, half);
   return pushOut(x, z);
@@ -1035,7 +1065,7 @@ function tick() {
         let vx = dx / d * n.sp, vz = dz / d * n.sp;
         const px = n.x - player.x, pz = n.z - player.z, pd = Math.hypot(px, pz); if (pd < 1.2) { vx += px / pd * 1.4; vz += pz / pd * 1.4; }
         for (const o of npcs) { if (o === n) continue; const ox = n.x - o.x, oz = n.z - o.z, od = ox * ox + oz * oz; if (od < 0.6 && od > 1e-4) { const k = 1 / Math.sqrt(od); vx += ox * k * 0.5; vz += oz * k * 0.5; } }
-        const nz = clamp(n.z + vz * dt, -61, 30), half = nz < -40.5 ? 11 : 3.0;
+        const nz = clamp(n.z + vz * dt, ridesReady ? -61 : -37, 30), half = nz < -40.5 ? 11 : 3.0;
         [n.x, n.z] = pushOut(clamp(n.x + vx * dt, -half, half), nz);
         ch.o.rotation.y = lerpAngle(ch.o.rotation.y, Math.atan2(vx, vz), dt * 5);
       }
@@ -1104,7 +1134,7 @@ async function boot() {
   try {
     await loadWorld();
     if (!FALLBACK) await loadChars(FIRST_CHARS, '載入人物');
-    if (Object.keys(CHAR).length) { placeCharacters(); setupBusker(); setupPerformers(); }
+    if (Object.keys(CHAR).length) { placeCharacters(); setupPerformers(); }
     else if (!FALLBACK) setTimeout(() => ui.toast('人物模型沒有載入成功，先讓你逛空蕩蕩的夜市。'), 3000);
     ui.onRide = onRideInteract;
     loadTxt.textContent = '準備好了';
@@ -1112,7 +1142,8 @@ async function boot() {
     $('#startBtn').disabled = false; $('#startBtn').textContent = '進場逛逛';
     $('#loading').hidden = true;
     // 其餘人物在背景載入，載到就加入人群
-    if (!FALLBACK) loadChars(EXTRA_CHARS || CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人').then(() => { if (Object.keys(CHAR).length) addWalkers(MAX_WALKERS); });
+    // 背景依序：先廣場、再其餘人物（避免搶頻寬）
+    if (!FALLBACK) loadRides().then(() => loadChars(EXTRA_CHARS || CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人')).then(() => { if (Object.keys(CHAR).length) addWalkers(MAX_WALKERS); });
     clearTimeout(loadWatch);
   } catch (e) {
     console.error(e);
@@ -1121,5 +1152,5 @@ async function boot() {
   }
   tick();
 }
-window.__nm = { get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
+window.__nm = { get ridesReady() { return ridesReady; }, get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
 boot();
