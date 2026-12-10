@@ -583,6 +583,7 @@ ui.setRiding=r=>{$('#prompt').hidden=true;$('#hint').style.opacity=r?'1':'0';$('
 function sync(){ui.started=started;ui.panel=panel;}
 ui.interact=id=>{interact(id);};
 ui.rideDone=rideDone;
+ui.hasStamp=id=>stamps.has(id);
 /* ---------------- 拍照模式 ---------------- */
 let photoUrl=null,photoBlob=null,photoName='',dlApi=null;
 // 在 artifact 檢視器裡一般下載連結會被擋，改用平台的 downloads；其他地方（GitHub Pages）用一般連結

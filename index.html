@@ -123,6 +123,35 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 a.btn-red{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 a.btn-red:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){#photoFlash{animation:none;opacity:0}}
+/* 2D 平面版 */
+#flat{position:absolute;left:0;right:0;bottom:0;top:calc(env(safe-area-inset-top,0px) + 64px);overflow-y:auto;padding:8px 16px 40px;
+  background:radial-gradient(ellipse at 50% 0,#3a1d3c 0,var(--night) 70%)}
+#flat section{max-width:980px;margin:0 auto 22px}
+#flat h2{font-family:var(--font-sign);color:var(--bulb);font-size:22px;letter-spacing:.1em;margin:10px 0;display:flex;gap:10px;align-items:baseline}
+#flat h2 small{font-family:var(--font-body);font-size:13px;color:var(--paper);opacity:.7;letter-spacing:0}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:10px}
+.fcard{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 8px 12px;border-radius:14px;border:1px solid rgba(255,200,97,.35);
+  background:linear-gradient(180deg,rgba(255,200,97,.12),rgba(18,13,31,.75));color:var(--paper);font-size:15px;transition:transform .12s}
+.fcard:hover{transform:translateY(-2px);border-color:var(--bulb)}
+.fcard .fi{font-size:34px;line-height:1.1}
+.fcard .fn{font-weight:700}
+.fcard .fp{font-size:13px;opacity:.85}
+.fcard.done{border-color:#c8321f;box-shadow:inset 0 0 0 1px #c8321f}
+.fcard.off{opacity:.45;cursor:default}
+.flat-foot{text-align:center;opacity:.8;font-size:14px}
+.flat-foot a{color:var(--bulb)}
+.flat-note{font-size:14px;color:var(--bulb)}
+.fr-stage{height:120px;display:flex;align-items:center;justify-content:center}
+#frIcon{font-size:72px;display:inline-block;animation:frSpin 3s linear infinite}
+#frIcon[data-kind="pirate"]{animation:frSwing 2s ease-in-out infinite alternate;transform-origin:50% -60%}
+#frIcon[data-kind="train"]{animation:frRun 3s linear infinite}
+#frIcon[data-kind="carousel"]{animation:frBob 1.2s ease-in-out infinite alternate}
+#frBar{height:100%;width:0;background:var(--bulb);border-radius:inherit}
+@keyframes frSpin{to{transform:rotate(360deg)}}
+@keyframes frSwing{from{transform:rotate(-35deg)}to{transform:rotate(35deg)}}
+@keyframes frRun{from{transform:translateX(-90px)}to{transform:translateX(90px)}}
+@keyframes frBob{from{transform:translateY(-10px)}to{transform:translateY(10px)}}
+@media (prefers-reduced-motion:reduce){#frIcon{animation:none!important}}
 /* 今日任務 */
 #achPanel .board{max-height:calc(100dvh - 40px);overflow-y:auto;gap:8px}
 .board h3.sub{margin:10px 0 6px;font-size:16px;color:var(--ink);display:flex;gap:10px;align-items:baseline}
@@ -240,4 +269,4 @@ a.btn-red:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 </div>
 
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","cannon-es":"https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"}}</script>
-<script type="module" src="main.js"></script>
+<script type="module" src="boot.js"></script>
