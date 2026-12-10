@@ -34,6 +34,7 @@ try {
 } catch (e) { }
 const HIGH = Q === 'high', LITE = Q !== 'high', MIN = Q === 'min';
 const A = LITE ? 'm/' : 'b/'; // 資產包：輕量版貼圖減半、人物減面
+let FALLBACK = false; try { FALLBACK = sessionStorage.getItem('nm_fallback') === '1'; } catch (e) { }
 renderer.setPixelRatio(HIGH ? Math.min(devicePixelRatio, 2) : MIN ? 0.6 : Math.min(devicePixelRatio, 1));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.85;
@@ -146,15 +147,27 @@ const lanterns = [];
 let water = null, poolCenter = null;
 
 async function loadWorld() {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const eq = await new THREE.TextureLoader(manager).loadAsync(A + 'night_env.png' + AV);
-  eq.mapping = THREE.EquirectangularReflectionMapping; eq.colorSpace = THREE.SRGBColorSpace;
-  const env = pmrem.fromEquirectangular(eq).texture; eq.dispose();
-  scene.environment = env;
+  let env = null;
+  if (!FALLBACK) {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const eq = await new THREE.TextureLoader(manager).loadAsync(A + 'night_env.png' + AV);
+      eq.mapping = THREE.EquirectangularReflectionMapping; eq.colorSpace = THREE.SRGBColorSpace;
+      env = pmrem.fromEquirectangular(eq).texture; eq.dispose();
+      scene.environment = env;
+    } catch (e) { console.warn('環境貼圖載入失敗，改用預設光', e); }
+  }
   ui.games3d = makeGames({ env, sfx: ui.sfx, isTouch, lite: LITE });
 
-  const parts = await Promise.all([loadModel(A + 'env.json' + AV, '載入街道', 6e6), loadModel(A + 'stalls.json' + AV, '載入街道', 12e6), loadModel(A + 'rides.json' + AV, '載入街道', 3e6)]);
-  const root = new THREE.Group(); root.add(parts[0].scene, parts[1].scene, parts[2].scene);
+  // 三個模型各自載入：任何一個失敗都用程式產生的簡易版代替
+  const urls = [['env', A + 'env.json' + AV, 6e6], ['stalls', A + 'stalls.json' + AV, 12e6], ['rides', A + 'rides.json' + AV, 3e6]];
+  const res = FALLBACK ? urls.map(() => ({ status: 'rejected', reason: '簡易版' })) : await Promise.allSettled(urls.map(u => loadModel(u[1], '載入街道', u[2])));
+  const root = new THREE.Group();
+  const failed = [];
+  res.forEach((r, i) => { if (r.status === 'fulfilled') root.add(r.value.scene); else { failed.push(urls[i][0]); console.warn('模型載入失敗，使用備援', urls[i][0], r.reason); } });
+  if (failed.includes('env')) buildFallbackEnv(root);
+  if (failed.includes('stalls')) buildFallbackStalls(root);
+  if (failed.length && !FALLBACK) setTimeout(() => ui.toast('部分模型沒有載入成功，已改用簡易版顯示。'), 2500);
   root.updateMatrixWorld(true);
   // 收集具名空物件
   root.traverse(o => {
@@ -229,6 +242,49 @@ async function loadWorld() {
   makeLights();
   if (!MIN) makeSteam();
   if (MIN) { scene.fog.density = 0.045; camera.far = 55; camera.updateProjectionMatrix(); }
+}
+
+
+/* ---------------- 備援：程式產生的簡易街道與攤位 ---------------- */
+const STALL_ORDER = ['chicken', 'oyster', 'goldfish', 'boba', 'tofu', 'rings', 'pepper', 'sausage', 'balloon', 'corn', 'sweet', 'candy'];
+const FILL_ORDER = ['fruit', 'toys', 'clothes', 'juice', 'acc', 'phone', 'fruit', 'toys', 'juice', 'clothes'];
+function fbNode(root, name, x, y, z) { const o = new THREE.Object3D(); o.name = name; o.position.set(x, y, z); root.add(o); return o; }
+function buildFallbackEnv(root) {
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(26, 130), new THREE.MeshLambertMaterial({ color: '#2b2733' })); g.rotation.x = -Math.PI / 2; g.position.z = -14; root.add(g);
+  const wallM = [new THREE.MeshLambertMaterial({ color: '#3a3040' }), new THREE.MeshLambertMaterial({ color: '#43383a' })];
+  for (const side of [-1, 1]) for (let z = -40; z < 40; z += 7) {
+    const h = 8 + Math.random() * 6; const b = new THREE.Mesh(new THREE.BoxGeometry(6, h, 6.6), wallM[(z / 7 & 1)]); b.position.set(side * 9.6, h / 2, z); root.add(b);
+    for (let f = 1; f < h / 3.2; f++) for (const dz of [-1.6, 1.6]) if (Math.random() < 0.55) {
+      const w = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.2), new THREE.MeshBasicMaterial({ color: pick(['#ffd59a', '#cfe6ff', '#ffb07a']) }));
+      w.position.set(side * 6.58, f * 3.2 + 0.8, z + dz); w.rotation.y = -side * Math.PI / 2; root.add(w);
+    }
+  }
+  const arch = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.4, 0.5), new THREE.MeshLambertMaterial({ color: '#a3191b' })); arch.position.set(0, 5.3, 29.5); root.add(arch);
+  for (const x of [-3.8, 3.8]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 5.8, 12), arch.material); p.position.set(x, 2.9, 29.5); root.add(p); }
+  const s = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 1.05), new THREE.MeshBasicMaterial()); s.name = 'Sign_arch'; s.position.set(0, 4.55, 29.6); root.add(s);
+  for (let z = -28; z < 30; z += 7.6) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), new THREE.MeshStandardMaterial({ color: '#d8261c', emissive: '#ff3a1a', emissiveIntensity: 1 })); l.position.set(0, 3.5, z); root.add(l); fbNode(root, 'LanternLight' + z, 0, 3.3, z); }
+}
+function buildFallbackStalls(root) {
+  const mk = (id, side, z3, color, label) => {
+    const g = new THREE.Group(); g.position.set(side * 4.6, 0, z3); g.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2; root.add(g);
+    const m = new THREE.MeshLambertMaterial({ color }), white = new THREE.MeshLambertMaterial({ color: '#e8e2d8' }), steel = new THREE.MeshLambertMaterial({ color: '#b8bcc2' });
+    const add = (geo, mat, x, y, z) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); g.add(o); return o; };
+    add(new THREE.BoxGeometry(3.8, 0.95, 0.62), m, 0, 0.475, 0.88);
+    add(new THREE.BoxGeometry(3.92, 0.04, 0.74), steel, 0, 0.97, 0.88);
+    add(new THREE.BoxGeometry(3.9, 2.65, 0.05), white, 0, 1.33, -1.18);
+    add(new THREE.BoxGeometry(4.4, 0.08, 2.9), m, 0, 2.86, 0);
+    for (const x of [-1.95, 1.95]) for (const z of [-1.15, 1.15]) add(new THREE.BoxGeometry(0.06, 2.75, 0.06), steel, x, 1.375, z);
+    add(new THREE.BoxGeometry(3.85, 0.82, 0.16), new THREE.MeshLambertMaterial({ color: '#1d1e21' }), 0, 3.28, 1.26);
+    // 招牌與價目牌（之後由招牌系統貼字）
+    const sign = add(new THREE.PlaneGeometry(3.72, 0.7), new THREE.MeshBasicMaterial(), 0, 3.28, 1.345); sign.name = 'Sign_' + id;
+    const price = add(new THREE.PlaneGeometry(2.2, 0.5), new THREE.MeshBasicMaterial(), 0, 0.55, 1.196); price.name = 'Price_' + id;
+    const wp = (lx, ly, lz) => { const v = new THREE.Vector3(lx, ly, lz); g.updateMatrixWorld(true); return g.localToWorld(v); };
+    for (const [nm, lx, ly, lz] of [['Front_', 0, 0, 2.1], ['Boss_', 0, 0, -0.38], ['Top_', 0, 0.99, 0.88], ['Light_', 0, 2.3, 0.9]]) { const v = wp(lx, ly, lz); fbNode(root, nm + id, v.x, v.y, v.z); }
+    if (id === 'goldfish') { const v = wp(0, 0.38, 0.75); fbNode(root, 'Pool_goldfish', v.x, v.y, v.z); }
+  };
+  STALL_ORDER.forEach((id, i) => { const row = i >> 1, side = i % 2 ? 1 : -1; const s = STALLS.find(x => x.id === id); mk(id, side, 22 - row * 9.2 + (side > 0 ? 2.5 : 0), s ? s.sign[2] : '#b8321f'); });
+  let k = 0;
+  for (let row = 0; row < 5; row++) for (const side of [-1, 1]) { const kind = FILL_ORDER[k % FILL_ORDER.length]; mk(`fill${k}_${kind}`, side, 22 - row * 9.2 + (side > 0 ? 2.5 : 0) - 4.6, pick(['#2e7d32', '#f9a825', '#455a64', '#ef6c00', '#ad1457', '#283593'])); k++; }
 }
 
 function insideSkip(o, root, skip) {
@@ -749,9 +805,22 @@ let near = null, talker = null, lastTalker = null, lineTimer = 0, lineIdx = 0;
 const clock = new THREE.Clock(); let T = 0;
 const tmp = new THREE.Vector3();
 const STREET = { xHalf: 2.7, zMin: -33, zMax: 33 };
+// 自動降載：實際幀間隔持續太長（例如沒有顯示卡）就進入省電顯示：降解析度、只在有變化時重畫
+const bootAt = performance.now();
+let slowMode = false, slowStreak = 0, lastFrameAt = performance.now(), lastRender = -1, dirty = true, lastCam = '';
+function enterSlow(quiet) {
+  slowMode = true; renderer.setPixelRatio(0.35); resize();
+  scene.fog.density = Math.max(scene.fog.density, 0.05); camera.far = 40; camera.updateProjectionMatrix();
+  if (!quiet) ui.toast('畫面算得很吃力，已切換成<strong>省電顯示</strong>：解析度降低，只在你移動或轉頭時更新畫面。');
+}
+addEventListener('pointermove', () => { dirty = true; }, { passive: true });
+addEventListener('keydown', () => { dirty = true; });
 function tick() {
   requestAnimationFrame(tick);
+  const now = performance.now(), real = now - lastFrameAt; lastFrameAt = now;
+  if (!slowMode && now - bootAt > 4000 && !document.hidden) { if (real > 320) slowStreak++; else slowStreak = Math.max(0, slowStreak - 1); if (slowStreak >= 5) enterSlow(); }
   const dt = Math.min(clock.getDelta(), 0.05); T += dt;
+  const mdt = Math.min(real / 1000, slowMode ? 0.6 : 0.25); // 玩家移動用實際時間：低幀率時也不會走得像卡住
   if (ui.panel === 'game') {
     ui.mgTick(dt);
     const g = ui.game3d();
@@ -769,13 +838,13 @@ function tick() {
     let mx = 0, mz = 0;
     if (keys.KeyW || keys.ArrowUp) mz += 1; if (keys.KeyS || keys.ArrowDown) mz -= 1;
     if (keys.KeyA) mx -= 1; if (keys.KeyD) mx += 1;
-    if (keys.ArrowLeft) player.yaw += dt * 1.8; if (keys.ArrowRight) player.yaw -= dt * 1.8;
+    if (keys.ArrowLeft) player.yaw += mdt * 1.8; if (keys.ArrowRight) player.yaw -= mdt * 1.8;
     mx += joyV.x; mz -= joyV.y;
     const len = Math.hypot(mx, mz);
     if (len > 0.05) {
       const sp = (keys.ShiftLeft || keys.ShiftRight ? 4.8 : 2.6) * Math.min(1, len) / Math.max(1, len);
       const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
-      player.x += (-sy * mz + cy * mx) * sp * dt; player.z += (-cy * mz - sy * mx) * sp * dt; player.bob += dt * 8.5 * Math.min(1, len);
+      player.x += (-sy * mz + cy * mx) * sp * mdt; player.z += (-cy * mz - sy * mx) * sp * mdt; player.bob += mdt * 8.5 * Math.min(1, len);
     }
     [player.x, player.z] = clampWalk(player.x, player.z);
   }
@@ -809,12 +878,12 @@ function tick() {
     }
     ch.o.position.set(n.x, 0, n.z);
     const dist = Math.hypot(n.x - player.x, n.z - player.z);
-    ch.o.visible = dist < 40;
-    if (ch.o.visible) ch.mixer.update(dist < 18 ? dt : dt);
+    ch.o.visible = dist < (slowMode ? 10 : MIN ? 22 : 40);
+    if (ch.o.visible) ch.mixer.update(dt);
   }
   for (const b of bosses) {
     const dist = Math.hypot(b.o.position.x - player.x, b.o.position.z - player.z);
-    b.o.visible = dist < 40;
+    b.o.visible = dist < (slowMode ? 10 : MIN ? 22 : 40);
     if (b.o.visible) b.mixer.update(dt);
   }
   for (const l of lanterns) l.g.rotation.x = Math.sin(T * 1.1 + l.ph) * 0.05;
@@ -848,27 +917,39 @@ function tick() {
     else ui.bubble(null);
   } else { ui.bubble(null); lastTalker = null; }
 
-  if (HIGH) composer.render(); else renderer.render(scene, camera);
+  // 省電顯示：鏡頭沒動、沒有新畫面需求時跳過重畫，讓輸入保持順暢
+  const camKey = camera.position.x.toFixed(2) + camera.position.z.toFixed(2) + camera.rotation.y.toFixed(3) + camera.rotation.x.toFixed(3);
+  if (slowMode && !dirty && camKey === lastCam && T - lastRender < 1.0 && !riding) return;
+  lastCam = camKey; lastRender = T; dirty = false;
+  if (HIGH && !slowMode) composer.render(); else renderer.render(scene, camera);
 }
 
 /* ---------------- 開始 ---------------- */
+let loadWatch = 0;
 async function boot() {
-  initUI({ isTouch, qLabel: { high: '高', low: '低', min: '極簡' }[Q], onQuality: () => { const nx = { high: 'low', low: 'min', min: 'high' }[Q]; try { localStorage.setItem('nm_quality', nx); } catch (e) { } location.reload(); }, high: HIGH });
-  if (autoMin) setTimeout(() => ui.toast('偵測到沒有顯示卡，已自動切換成<strong>極簡畫質</strong>。右上角可以調整。'), 1500);
+  initUI({ isTouch, qLabel: { high: '高', low: '低', min: '極簡' }[Q], onQuality: () => { const nx = FALLBACK ? Q : { high: 'low', low: 'min', min: 'high' }[Q]; try { localStorage.setItem('nm_quality', nx); sessionStorage.removeItem('nm_fallback'); } catch (e) { } location.reload(); }, high: HIGH });
+  if (autoMin) { enterSlow(true); setTimeout(() => ui.toast('偵測到沒有顯示卡，已自動切換成<strong>極簡畫質＋省電顯示</strong>。右上角可以調整。'), 1500); }
   resize();
+  loadWatch = setTimeout(() => {
+    const box = $('#loading'); if (box.hidden) return;
+    const b = document.createElement('button'); b.className = 'chip'; b.textContent = '載入太久？改用簡易版進場';
+    b.onclick = () => { try { sessionStorage.setItem('nm_fallback', '1'); } catch (e) { } location.reload(); };
+    box.appendChild(b);
+  }, 45000);
+  if (FALLBACK) setTimeout(() => ui.toast('目前是<strong>簡易版</strong>（沒有載入 3D 模型）。按右上角「畫質」可回到完整版。'), 1500);
   try {
     await loadWorld();
-    await loadChars(FIRST_CHARS, '載入人物');
-    if (!Object.keys(CHAR).length) throw new Error('人物模型都沒有載入成功');
-    placeCharacters();
-    setupBusker();
+    if (!FALLBACK) await loadChars(FIRST_CHARS, '載入人物');
+    if (Object.keys(CHAR).length) { placeCharacters(); setupBusker(); }
+    else if (!FALLBACK) setTimeout(() => ui.toast('人物模型沒有載入成功，先讓你逛空蕩蕩的夜市。'), 3000);
     ui.onRide = onRideInteract;
     loadTxt.textContent = '準備好了';
     bar.style.width = '100%';
     $('#startBtn').disabled = false; $('#startBtn').textContent = '進場逛逛';
     $('#loading').hidden = true;
     // 其餘人物在背景載入，載到就加入人群
-    loadChars(EXTRA_CHARS || CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人').then(() => addWalkers(MAX_WALKERS));
+    if (!FALLBACK) loadChars(EXTRA_CHARS || CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人').then(() => { if (Object.keys(CHAR).length) addWalkers(MAX_WALKERS); });
+    clearTimeout(loadWatch);
   } catch (e) {
     console.error(e);
     loadTxt.textContent = '載入失敗：' + (e.message || e);
@@ -876,5 +957,5 @@ async function boot() {
   }
   tick();
 }
-window.__nm = { Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
+window.__nm = { get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
 boot();
