@@ -469,7 +469,7 @@ ui.mgTick=dt=>{
 addEventListener('keydown',e=>{if(e.code==='Escape'){if(panel==='food')closeFood();else if(panel==='stamp')closeStamp();else if(panel==='game')closeGame();}});
 export function initUI(opt){
   refreshHud();
-  const qb=$('#qualityBtn');qb.textContent='畫質：'+(opt.high?'高':'低');qb.onclick=()=>opt.onQuality(opt.high?'low':'high');
+  const qb=$('#qualityBtn');qb.textContent='畫質：'+(opt.qLabel||(opt.high?'高':'低'));qb.onclick=()=>opt.onQuality();
   if(isTouch){$('#ctrlText').innerHTML='左下搖桿走路，右半邊拖曳轉頭<br>走到攤位前按按鈕跟老闆互動';$('#hint').textContent='左下搖桿走路　右邊拖曳轉頭';}
   $('#startBtn').addEventListener('click',()=>{
     started=true;sync();$('#start').hidden=true;audioInit();if(AC&&AC.state==='suspended')AC.resume();

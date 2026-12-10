@@ -528,7 +528,7 @@ function Pusher3D(ctx) {
   }
   let preSteps = 0;
   function prefill() {
-    const n = ctx.isTouch ? 55 : 72;
+    const n = ctx.isTouch || ctx.lite ? 50 : 72;
     for (let i = 0; i < n; i++) addCoin(rand(-5.4, 5.4), rand(0.1, 1.4), rand(-0.6, 4.6));
     for (let i = 0; i < 12; i++) addCoin(rand(-5.4, 5.4), 1.4 + rand(0, 0.6), rand(-4.5, -1.8));
     preSteps = 0;

@@ -18,13 +18,23 @@ const lerpAngle = (a, b, k) => { const d = ((b - a + Math.PI) % TAU + TAU) % TAU
 const isTouch = matchMedia('(pointer:coarse)').matches;
 
 /* ---------------- 畫質 ---------------- */
-let HIGH = !isTouch;
-try { const q = localStorage.getItem('nm_quality'); if (q) HIGH = q === 'high'; } catch (e) { }
+// 畫質：high / low / min（沒有顯示卡的軟體算圖自動用 min）
+let QSAVED = null; try { QSAVED = localStorage.getItem('nm_quality'); } catch (e) { }
+const lowMem = (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+let Q = QSAVED || (isTouch || lowMem ? 'low' : 'high');
+let autoMin = false;
 
 /* ---------------- 渲染器 ---------------- */
 const canvas = $('#scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, HIGH ? 2 : 1.25));
+try {
+  const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  if (/swiftshader|llvmpipe|software|softpipe|basic render/i.test(gpu) && !QSAVED) { Q = 'min'; autoMin = true; }
+} catch (e) { }
+const HIGH = Q === 'high', LITE = Q !== 'high', MIN = Q === 'min';
+const A = LITE ? 'm/' : 'b/'; // 資產包：輕量版貼圖減半、人物減面
+renderer.setPixelRatio(HIGH ? Math.min(devicePixelRatio, 2) : MIN ? 0.6 : Math.min(devicePixelRatio, 1));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.85;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -76,7 +86,7 @@ function makeGLB(json, bin) {
 }
 // 下載進度（位元組）
 const prog = { loaded: 0, total: 0 };
-const AV = '?v=20261210d'; // 資產版本，更新模型時改這裡
+const AV = '?v=20261210e'; // 資產版本，更新模型時改這裡
 function showProgress(label) {
   const p = prog.total ? prog.loaded / prog.total : 0;
   bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
@@ -137,13 +147,13 @@ let water = null, poolCenter = null;
 
 async function loadWorld() {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const eq = await new THREE.TextureLoader(manager).loadAsync('b/night_env.png' + AV);
+  const eq = await new THREE.TextureLoader(manager).loadAsync(A + 'night_env.png' + AV);
   eq.mapping = THREE.EquirectangularReflectionMapping; eq.colorSpace = THREE.SRGBColorSpace;
   const env = pmrem.fromEquirectangular(eq).texture; eq.dispose();
   scene.environment = env;
-  ui.games3d = makeGames({ env, sfx: ui.sfx, isTouch });
+  ui.games3d = makeGames({ env, sfx: ui.sfx, isTouch, lite: LITE });
 
-  const parts = await Promise.all([loadModel('b/env.json' + AV, '載入街道', 6e6), loadModel('b/stalls.json' + AV, '載入街道', 12e6), loadModel('b/rides.json' + AV, '載入街道', 3e6)]);
+  const parts = await Promise.all([loadModel(A + 'env.json' + AV, '載入街道', 6e6), loadModel(A + 'stalls.json' + AV, '載入街道', 12e6), loadModel(A + 'rides.json' + AV, '載入街道', 3e6)]);
   const root = new THREE.Group(); root.add(parts[0].scene, parts[1].scene, parts[2].scene);
   root.updateMatrixWorld(true);
   // 收集具名空物件
@@ -217,7 +227,8 @@ async function loadWorld() {
   makeSigns();
   makeWater();
   makeLights();
-  makeSteam();
+  if (!MIN) makeSteam();
+  if (MIN) { scene.fog.density = 0.045; camera.far = 55; camera.updateProjectionMatrix(); }
 }
 
 function insideSkip(o, root, skip) {
@@ -403,6 +414,7 @@ function makeLights() {
   for (const k of keys) {
     const isFill = /fill/.test(k);
     if (!HIGH && (isFill || n % 2)) { n++; continue; }
+    if (MIN && n % 4) { n++; continue; }
     stallLights.push(add(P[k].pos, '#ffd2a0', isFill ? 1.2 : 1.9, 8));
     n++;
   }
@@ -448,7 +460,8 @@ function makeSteam() {
 /* ---------------- 人物 ---------------- */
 const CHAR = {};
 const npcs = [], bosses = [];
-const FIRST_CHARS = ['uncle', 'auntie', 'youngm', 'youngf'];
+const FIRST_CHARS = MIN ? ['uncle', 'youngf'] : ['uncle', 'auntie', 'youngm', 'youngf'];
+const EXTRA_CHARS = MIN ? ['auntie', 'youngm'] : null;
 function prepChar(g) {
   g.scene.traverse(o => {
     if (o.isMesh) {
@@ -461,7 +474,7 @@ function prepChar(g) {
 }
 async function loadChars(names, label) {
   await Promise.all(names.map(async n => {
-    try { const g = await loadModel(`b/char_${n}.json${AV}`, label, 3e6); prepChar(g); CHAR[n] = g; }
+    try { const g = await loadModel(`${A}char_${n}.json${AV}`, label, LITE ? 1.5e6 : 3e6); prepChar(g); CHAR[n] = g; }
     catch (e) { console.warn('人物載入失敗，略過', n, e); }
   }));
 }
@@ -498,9 +511,9 @@ function placeCharacters() {
     ch.id = id; ch.home = ch.o.rotation.y;
     bosses.push(ch);
   }
-  addWalkers(HIGH ? 12 : 8);
+  addWalkers(HIGH ? 12 : MIN ? 4 : 8);
 }
-const MAX_WALKERS = HIGH ? 26 : 12;
+const MAX_WALKERS = HIGH ? 26 : MIN ? 5 : 12;
 function addWalkers(count) {
   const avail = Object.keys(CHAR);
   for (let i = 0; i < count && npcs.length < MAX_WALKERS; i++) {
@@ -840,7 +853,8 @@ function tick() {
 
 /* ---------------- 開始 ---------------- */
 async function boot() {
-  initUI({ isTouch, onQuality: q => { try { localStorage.setItem('nm_quality', q); } catch (e) { } location.reload(); }, high: HIGH });
+  initUI({ isTouch, qLabel: { high: '高', low: '低', min: '極簡' }[Q], onQuality: () => { const nx = { high: 'low', low: 'min', min: 'high' }[Q]; try { localStorage.setItem('nm_quality', nx); } catch (e) { } location.reload(); }, high: HIGH });
+  if (autoMin) setTimeout(() => ui.toast('偵測到沒有顯示卡，已自動切換成<strong>極簡畫質</strong>。右上角可以調整。'), 1500);
   resize();
   try {
     await loadWorld();
@@ -854,7 +868,7 @@ async function boot() {
     $('#startBtn').disabled = false; $('#startBtn').textContent = '進場逛逛';
     $('#loading').hidden = true;
     // 其餘人物在背景載入，載到就加入人群
-    loadChars(CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人').then(() => addWalkers(MAX_WALKERS));
+    loadChars(EXTRA_CHARS || CHAR_NAMES.filter(n => !FIRST_CHARS.includes(n)), '載入更多路人').then(() => addWalkers(MAX_WALKERS));
   } catch (e) {
     console.error(e);
     loadTxt.textContent = '載入失敗：' + (e.message || e);
@@ -862,5 +876,5 @@ async function boot() {
   }
   tick();
 }
-window.__nm = { P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
+window.__nm = { Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
 boot();
