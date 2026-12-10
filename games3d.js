@@ -15,6 +15,9 @@ export function makeGames(ctx) {
     rings: () => Rings3D(ctx),
     darts: () => Darts3D(ctx),
     pusher: () => Pusher3D(ctx),
+    ninegrid: () => NineGrid3D(ctx),
+    pachinko: () => Pachinko3D(ctx),
+    claw: () => Claw3D(ctx),
   };
 }
 
@@ -601,5 +604,341 @@ function Pusher3D(ctx) {
     }
     coinsIM.count = n; redIM.count = r; coinsIM.instanceMatrix.needsUpdate = true; redIM.instanceMatrix.needsUpdate = true;
   }
+  return api;
+}
+
+/* =====================================================================
+   九宮格：丟球打倒 1～9 號板，連線加碼
+   ===================================================================== */
+function NineGrid3D(ctx) {
+  const S = baseScene(ctx, '#120c0a');
+  const cam = new THREE.PerspectiveCamera(48, 1, 0.05, 30);
+  cam.position.set(0, 1.45, 3.7); cam.lookAt(0, 1.4, 0);
+  S.add(new THREE.HemisphereLight('#fff0e0', '#2a1a10', 0.7));
+  const key = new THREE.SpotLight('#fff0d8', 30, 10, 0.8, 0.5, 2); key.position.set(0.4, 3.4, 2.6); key.target.position.set(0, 1.4, 0); S.add(key, key.target);
+  const wall = canvasTexture(512, 512, (g, w, h) => { for (let y = 0; y < h; y += 32) { g.fillStyle = (y / 32) % 2 ? '#3a2418' : '#342016'; g.fillRect(0, y, w, 32); g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(0, y, w, 2); } });
+  wall.wrapS = wall.wrapT = THREE.RepeatWrapping; wall.repeat.set(2, 2);
+  const wl = new THREE.Mesh(new THREE.PlaneGeometry(8, 5), new THREE.MeshStandardMaterial({ map: wall, roughness: 0.8 })); wl.position.set(0, 1.6, -0.25); S.add(wl);
+  const frameM = new THREE.MeshStandardMaterial({ color: '#8a1a1a', roughness: 0.4, metalness: 0.2 });
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.62, 0.12), frameM); frame.position.set(0, 1.4, -0.12); S.add(frame);
+  const backM = new THREE.MeshStandardMaterial({ color: '#1a0e0a', roughness: 0.9 });
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(1.44, 1.44), backM); back.position.set(0, 1.4, -0.055); S.add(back);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.45), new THREE.MeshBasicMaterial({ map: neonSignTex('九宮格', '#ffb000'), toneMapped: false })); sign.position.set(0, 2.55, -0.1); S.add(sign);
+  bulbRow(S, 2.95, -0.05, -2.0, 2.0, 12, ['#ffd27a', '#ff6a5a', '#7ae0ff']);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshStandardMaterial({ color: '#1c120e', roughness: 0.9 })); floor.rotation.x = -Math.PI / 2; S.add(floor);
+  const P = 0.42, GAP = 0.06, CELL = P + GAP;
+  const panels = [];
+  const numTex = n => canvasTexture(256, 256, (g, w, h) => {
+    g.fillStyle = '#f6ead2'; g.fillRect(0, 0, w, h); g.strokeStyle = '#b3261e'; g.lineWidth = 14; g.strokeRect(10, 10, w - 20, h - 20);
+    g.fillStyle = '#b3261e'; g.beginPath(); g.arc(w / 2, h / 2, 80, 0, TAU); g.fill();
+    g.fillStyle = '#fff'; g.font = `900 120px ${SIGN_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), w / 2, h / 2 + 6);
+  });
+  const sideM = new THREE.MeshStandardMaterial({ color: '#d8c8a8', roughness: 0.6 });
+  for (let i = 0; i < 9; i++) {
+    const r = (i / 3) | 0, c = i % 3;
+    const hinge = new THREE.Group(); hinge.position.set((c - 1) * CELL, 1.4 + (1 - r) * CELL - P / 2, -0.03);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(P, P, 0.03), [sideM, sideM, sideM, sideM, new THREE.MeshStandardMaterial({ map: numTex(i + 1), roughness: 0.5 }), sideM]);
+    m.position.y = P / 2; hinge.add(m); S.add(hinge);
+    panels.push({ hinge, cx: (c - 1) * CELL, cy: 1.4 + (1 - r) * CELL, down: false, t: 0 });
+  }
+  const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+  const aim = new THREE.Vector3(0, 1.4, 0), plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), pt = new THREE.Vector3();
+  const cross = new THREE.Group(); S.add(cross);
+  const cm = new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.9 });
+  cross.add(new THREE.Mesh(new THREE.RingGeometry(0.04, 0.05, 32), cm));
+  cross.add(new THREE.Mesh(new THREE.CircleGeometry(0.007, 12), new THREE.MeshBasicMaterial({ color: '#ff3b30', depthTest: false })));
+  cross.children.forEach(c => c.renderOrder = 20);
+  const ballGeo = new THREE.SphereGeometry(0.05, 18, 12), ballMat = new THREE.MeshStandardMaterial({ color: '#f2f2f2', roughness: 0.5 });
+  let left, score, lines, over, playing, t, endT, flying = null, falling = [], floats = [];
+  const sway = () => new THREE.Vector2(Math.sin(t * 1.6) * 0.05 + Math.sin(t * 3.1) * 0.02, Math.cos(t * 1.25) * 0.045 + Math.sin(t * 2.7) * 0.02);
+  function countLines() { return LINES.filter(l => l.every(i => panels[i].down)).length; }
+  const api = {
+    is3d: true, scene: S, camera: cam,
+    init() {
+      panels.forEach(p => { p.down = false; p.t = 0; p.hinge.rotation.x = 0; });
+      falling.forEach(f => S.remove(f.m)); falling = []; if (flying) S.remove(flying.m); flying = null;
+      left = 9; score = 0; lines = 0; over = false; playing = false; t = 0; endT = 0;
+    },
+    start() { playing = true; },
+    down(x, y) { api.move(x, y); },
+    move(x, y) { if (pointerOnPlane(cam, x, y, plane, pt)) aim.set(clamp(pt.x, -0.9, 0.9), clamp(pt.y, 0.5, 2.3), 0); },
+    up(x, y) {
+      if (!playing || flying || left <= 0) return; api.move(x, y);
+      const s = sway(), target = new THREE.Vector3(aim.x + s.x + rand(-0.03, 0.03), aim.y + s.y + rand(-0.03, 0.03), 0.02);
+      const m = new THREE.Mesh(ballGeo, ballMat); S.add(m);
+      flying = { m, from: new THREE.Vector3(0.2, 0.9, 3.0), to: target, t: 0, dur: 0.42 }; left--; ctx.sfx.whoosh();
+    },
+    update(dt) {
+      t += dt;
+      if (flying) {
+        flying.t += dt; const k = Math.min(1, flying.t / flying.dur);
+        flying.m.position.lerpVectors(flying.from, flying.to, k); flying.m.position.y += Math.sin(k * Math.PI) * 0.35;
+        if (k >= 1) { hit(flying.to); falling.push({ m: flying.m, v: new THREE.Vector3(rand(-0.4, 0.4), 0.3, 1.2), t: 0 }); flying = null; if (left <= 0) { playing = false; over = true; endT = 1.4; } }
+      }
+      for (const f of falling) { f.t += dt; f.v.y -= 9.8 * dt; f.m.position.addScaledVector(f.v, dt); if (f.m.position.y < 0.05) { f.m.position.y = 0.05; f.v.y *= -0.3; f.v.x *= 0.6; f.v.z *= 0.6; } }
+      for (const p of panels) if (p.down && p.t < 1) { p.t = Math.min(1, p.t + dt * 3); p.hinge.rotation.x = -Math.PI / 2 * (1 - Math.pow(1 - p.t, 3)); }
+      tickFloats(S, floats, dt);
+      const s = sway(); cross.position.set(aim.x + s.x, aim.y + s.y, 0.2); cross.visible = playing && !flying;
+      if (over) endT -= dt;
+    },
+    status() { return playing || over ? `剩 ${left} 顆球　　打倒 ${panels.filter(p => p.down).length} 格・連線 ${lines}　　獎金 $${score}` : ''; },
+    get done() { return over && endT <= 0; },
+    result() {
+      const n = panels.filter(p => p.down).length;
+      return { title: n === 9 ? '九格全倒！' : n ? `打倒 ${n} 格、${lines} 條線` : '一格都沒倒', prize: score,
+        msg: n === 9 ? '全倒！老闆說今天第一次看到。' : lines ? '連線有加碼，下次瞄準同一排試試。' : n ? '準心晃到中間再放手，命中率會更高。' : '球會受手晃影響，等準心晃回中間再丟。' };
+    },
+    dispose() { },
+  };
+  function hit(p) {
+    const c = Math.round(p.x / CELL) + 1, r = 1 - Math.round((p.y - 1.4) / CELL);
+    if (c < 0 || c > 2 || r < 0 || r > 2) { ctx.sfx.thunk(); return; }
+    const i = r * 3 + c, pn = panels[i];
+    const inside = Math.abs(p.x - pn.cx) < P / 2 - 0.01 && Math.abs(p.y - pn.cy) < P / 2 - 0.01;
+    if (!inside || pn.down) { ctx.sfx.thunk(); return; }
+    pn.down = true; score += 5; ctx.sfx.clink();
+    const nl = countLines(); if (nl > lines) { score += (nl - lines) * 20; floats.push(floatText(S, `連線 +$${(nl - lines) * 20}`, new THREE.Vector3(pn.cx, pn.cy + 0.3, 0.2))); setTimeout(ctx.sfx.win, 100); lines = nl; }
+    else floats.push(floatText(S, '+$5', new THREE.Vector3(pn.cx, pn.cy + 0.25, 0.2)));
+    if (panels.every(q => q.down)) { score += 100; floats.push(floatText(S, '全倒 +$100', new THREE.Vector3(0, 2.2, 0.2), '#ff7a5a')); }
+  }
+  return api;
+}
+
+/* =====================================================================
+   彈珠台：按住蓄力、放開發射，釘陣彈跳後落入分數洞（台面 2D 物理）
+   ===================================================================== */
+function Pachinko3D(ctx) {
+  const S = baseScene(ctx, '#0c0814');
+  const cam = new THREE.PerspectiveCamera(42, 1, 0.05, 30);
+  cam.position.set(0, 0.95, 2.35); cam.lookAt(0, 0.72, 0);
+  S.add(new THREE.HemisphereLight('#e0d8ff', '#20140c', 0.6));
+  const key = new THREE.SpotLight('#fff0d8', 24, 8, 0.8, 0.5, 2); key.position.set(0.3, 2.6, 1.8); key.target.position.set(0, 0.7, 0); S.add(key, key.target);
+  // 台面座標：x -0.5..0.5、y 0..1.4；台面略往後傾
+  const BW = 1.0, BH = 1.4, R = 0.018, ARC_C = { x: 0, y: 1.0 }, ARC_R = 0.5, LANE_X = 0.44;
+  const board = new THREE.Group(); board.position.set(0, 0.05, 0); board.rotation.x = -0.18; S.add(board);
+  const SLOTS = [5, 0, 10, 0, 30, 0, 10, 0, 5];
+  const art = canvasTexture(512, 716, (g, w, h) => {
+    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#1a2a6a'); gr.addColorStop(0.6, '#4a1a6a'); gr.addColorStop(1, '#7a1a3a'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.5})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h * 0.7, Math.random() * 2.5, 0, TAU); g.fill(); }
+    g.font = `900 64px ${SIGN_FONT}`; g.textAlign = 'center'; g.fillStyle = 'rgba(255,220,120,0.9)'; g.fillText('彈珠台', w / 2 - 20, 120);
+    const sw = (w * (LANE_X + 0.5)) / 9;
+    SLOTS.forEach((v, i) => { g.fillStyle = v >= 30 ? '#ffd23a' : v >= 10 ? '#ff6a9a' : v > 0 ? '#7ad0ff' : '#555'; g.fillRect(i * sw + 2, h - 46, sw - 4, 40); g.fillStyle = '#111'; g.font = `900 26px ${SIGN_FONT}`; g.fillText(v ? String(v) : '×', i * sw + sw / 2, h - 16); });
+  });
+  const bm = new THREE.Mesh(new THREE.PlaneGeometry(BW, BH), new THREE.MeshStandardMaterial({ map: art, roughness: 0.5 })); bm.position.set(0, BH / 2, 0); board.add(bm);
+  const chrome = new THREE.MeshStandardMaterial({ color: '#e6e9ee', metalness: 1, roughness: 0.15 });
+  const frameM = new THREE.MeshStandardMaterial({ color: '#b3201e', roughness: 0.35, metalness: 0.3 });
+  for (const [x, y, w, h] of [[-0.53, 0.7, 0.06, 1.5], [0.53, 0.7, 0.06, 1.5], [0, -0.03, 1.12, 0.06], [0, 1.43, 1.12, 0.06]]) { const f = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), frameM); f.position.set(x, y, 0.02); board.add(f); }
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(BW, BH), new THREE.MeshPhysicalMaterial({ color: '#cfe8ff', roughness: 0.02, transparent: true, opacity: 0.1, depthWrite: false })); glass.position.set(0, BH / 2, 0.05); board.add(glass);
+  // 釘子
+  const pins = [];
+  for (let row = 0; row < 15; row++) { const y = 0.25 + row * 0.07; const off = row % 2 ? 0.045 : 0; for (let x = -0.44 + off; x < LANE_X - 0.04; x += 0.09) { if (y > ARC_C.y - 0.02 && Math.hypot(x - ARC_C.x, y - ARC_C.y) > ARC_R - 0.07) continue; if (y > 1.18 && x > 0.05) continue; pins.push({ x, y }); } }
+  const pinIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.005, 0.005, 0.03, 8), chrome, pins.length);
+  const mtx = new THREE.Matrix4(), rotX = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  pins.forEach((p, i) => { mtx.makeTranslation(p.x, p.y, 0.015).multiply(rotX); pinIM.setMatrixAt(i, mtx); }); board.add(pinIM);
+  // 牆：分隔軌道、底部分隔板
+  const segs = [{ x1: LANE_X, y1: 0.0, x2: LANE_X, y2: 0.95 }];
+  const sw = (LANE_X + 0.5) / 9;
+  for (let i = 1; i < 9; i++) segs.push({ x1: -0.5 + i * sw, y1: 0.0, x2: -0.5 + i * sw, y2: 0.1 });
+  for (const sg of segs) { const len = Math.hypot(sg.x2 - sg.x1, sg.y2 - sg.y1); const m = new THREE.Mesh(new THREE.BoxGeometry(0.008, len, 0.03), chrome); m.position.set((sg.x1 + sg.x2) / 2, (sg.y1 + sg.y2) / 2, 0.015); board.add(m); }
+  const arcPts = []; for (let i = 0; i <= 32; i++) { const a = i / 32 * Math.PI; arcPts.push(new THREE.Vector3(ARC_C.x + Math.cos(a) * ARC_R, ARC_C.y + Math.sin(a) * ARC_R, 0.015)); }
+  board.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arcPts), 64, 0.006, 6), chrome));
+  // 發射桿
+  const plunger = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 10), new THREE.MeshStandardMaterial({ color: '#ff3b30', roughness: 0.3 })); plunger.position.set((LANE_X + 0.5) / 2, -0.02, 0.02); board.add(plunger);
+  for (let k = 0; k < 14; k++) { const c = ['#ff3fb4', '#3fd0ff', '#ffd23a'][k % 3]; const b = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 3 })); b.position.set(k % 2 ? 0.56 : -0.56, 0.1 + (k >> 1) * 0.19, 0.05); board.add(b); }
+  const ballGeo = new THREE.SphereGeometry(R, 16, 12), ballMat = new THREE.MeshStandardMaterial({ color: '#f4f4f4', metalness: 1, roughness: 0.12, envMapIntensity: 1.6 });
+  let balls = [], left, score, over, playing, t, endT, charge = 0, charging = false, chargeAt = 0, floats = [];
+  const api = {
+    is3d: true, scene: S, camera: cam,
+    init() { balls.forEach(b => board.remove(b.m)); balls = []; left = 10; score = 0; over = false; playing = false; t = 0; endT = 0; charge = 0; charging = false; },
+    start() { playing = true; },
+    down() { if (playing && left > 0) { charging = true; chargeAt = performance.now(); } },
+    move() { },
+    up() {
+      if (!charging) return; charging = false;
+      if (!playing || left <= 0) return;
+      const m = new THREE.Mesh(ballGeo, ballMat); board.add(m);
+      const v = 2.2 + charge * 1.6; // 力道決定能不能衝上頂端
+      balls.push({ m, x: (LANE_X + 0.5) / 2, y: 0.04, vx: 0, vy: v, inLane: true }); left--; charge = 0; ctx.sfx.whoosh();
+    },
+    cancel() { charging = false; },
+    update(dt) {
+      t += dt;
+      if (charging) charge = Math.min(1, (performance.now() - chargeAt) / 1250);
+      plunger.position.y = -0.02 - charge * 0.05;
+      const G = 2.6, N = 8, d = Math.min(dt, 1 / 30) / N;
+      for (const b of balls) {
+        if (b.done) continue;
+        for (let k = 0; k < N && !b.done; k++) {
+          b.vy -= G * d; b.x += b.vx * d; b.y += b.vy * d;
+          // 頂部弧線
+          if (b.y > ARC_C.y) { const dx = b.x - ARC_C.x, dy = b.y - ARC_C.y, dist = Math.hypot(dx, dy); if (dist > ARC_R - R) { const nx = dx / dist, ny = dy / dist; b.x = ARC_C.x + nx * (ARC_R - R); b.y = ARC_C.y + ny * (ARC_R - R); const vn = b.vx * nx + b.vy * ny; if (vn > 0) { b.vx -= 1.35 * vn * nx; b.vy -= 1.35 * vn * ny; b.vx *= 0.985; b.vy *= 0.985; } } }
+          // 左右邊界
+          if (b.x < -0.5 + R) { b.x = -0.5 + R; b.vx = Math.abs(b.vx) * 0.6; }
+          if (b.x > 0.5 - R) { b.x = 0.5 - R; b.vx = -Math.abs(b.vx) * 0.6; }
+          // 線段牆
+          for (const sg of segs) {
+            const ex = sg.x2 - sg.x1, ey = sg.y2 - sg.y1, L2 = ex * ex + ey * ey;
+            const u = clamp(((b.x - sg.x1) * ex + (b.y - sg.y1) * ey) / L2, 0, 1), px = sg.x1 + ex * u, py = sg.y1 + ey * u;
+            const dx = b.x - px, dy = b.y - py, dist = Math.hypot(dx, dy);
+            if (dist < R + 0.004 && dist > 1e-6) { const nx = dx / dist, ny = dy / dist; b.x = px + nx * (R + 0.004); b.y = py + ny * (R + 0.004); const vn = b.vx * nx + b.vy * ny; if (vn < 0) { b.vx -= 1.5 * vn * nx; b.vy -= 1.5 * vn * ny; } }
+          }
+          // 釘子
+          for (const p of pins) {
+            const dx = b.x - p.x, dy = b.y - p.y, dist2 = dx * dx + dy * dy, rr = R + 0.006;
+            if (dist2 < rr * rr && dist2 > 1e-10) { const dist = Math.sqrt(dist2), nx = dx / dist, ny = dy / dist; b.x = p.x + nx * rr; b.y = p.y + ny * rr; const vn = b.vx * nx + b.vy * ny; if (vn < 0) { b.vx -= 1.55 * vn * nx; b.vy -= 1.55 * vn * ny; b.vx += rand(-0.05, 0.05); if (Math.random() < 0.3) ctx.sfx.tink && ctx.sfx.tink(0.3); } }
+          }
+          if (b.inLane && b.x < LANE_X - 0.01) b.inLane = false;
+          // 沒衝上去又掉回軌道底部：退還這顆
+          if (b.inLane && b.y < 0.03 && b.vy < 0) { b.done = true; board.remove(b.m); left++; floats.push(floatText(S, '力道不夠', new THREE.Vector3(0.45, 0.4, 0.3), '#ffffff')); continue; }
+          // 落到底部分數洞
+          if (!b.inLane && b.y < 0.05) {
+            const i = clamp(Math.floor((b.x + 0.5) / sw), 0, 8), v = SLOTS[i];
+            b.done = true; score += v; board.remove(b.m);
+            if (v > 0) { ctx.sfx.coin(); floats.push(floatText(S, '+$' + v, new THREE.Vector3(-0.5 + (i + 0.5) * sw, 0.35, 0.3), v >= 30 ? '#ff7a5a' : '#ffe066')); if (v >= 30) setTimeout(ctx.sfx.win, 120); } else ctx.sfx.thunk();
+          }
+        }
+        if (!b.done) b.m.position.set(b.x, b.y, R + 0.002);
+      }
+      balls = balls.filter(b => !b.done);
+      tickFloats(S, floats, dt, 0.3);
+      if (playing && left <= 0 && !balls.length) { playing = false; over = true; endT = 1.2; }
+      if (over) endT -= dt;
+    },
+    status() { return playing || over ? `剩 ${left} 顆彈珠　　獎金 $${score}　　${charging ? '力道 ' + Math.round(charge * 100) + '%' : (ctx.isTouch ? '按住蓄力、放開發射' : '按住滑鼠蓄力、放開發射')}` : ''; },
+    get done() { return over && endT <= 0; },
+    result() { return { title: score ? `彈珠台得到 $${score}` : '一分都沒拿到', prize: score, msg: score >= 60 ? '中間的 30 被你打進去好幾次！' : score ? '力道三到七成最容易落進中間。' : '力道太小會掉回來，太大會一路滾到左邊，抓個中間值試試。' }; },
+    dispose() { },
+  };
+  return api;
+}
+
+/* =====================================================================
+   夾娃娃機：移動爪子、放開下爪，夾到送進出口才算
+   ===================================================================== */
+function makePlush(kind, col) {
+  const g = new THREE.Group();
+  const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.95 });
+  const light = new THREE.MeshStandardMaterial({ color: '#fff4e8', roughness: 0.95 });
+  const eye = new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.2 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 12), m); body.scale.set(1, 0.95, 0.9); body.position.y = 0.06; g.add(body);
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), light); belly.position.set(0, 0.055, 0.04); belly.scale.set(1, 1, 0.5); g.add(belly);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 12), m); head.position.y = 0.15; g.add(head);
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), light); snout.position.set(0, 0.14, 0.048); g.add(snout);
+  for (const s of [-1, 1]) {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), eye); e.position.set(s * 0.02, 0.165, 0.048); g.add(e);
+    let ear;
+    if (kind === 'bunny') { ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.07, 4, 8), m); ear.position.set(s * 0.025, 0.24, 0); ear.rotation.z = -s * 0.15; }
+    else if (kind === 'cat') { ear = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.04, 8), m); ear.position.set(s * 0.032, 0.205, 0); ear.rotation.z = -s * 0.3; }
+    else { ear = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), m); ear.position.set(s * 0.04, 0.195, 0); }
+    g.add(ear);
+    const arm = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), m); arm.position.set(s * 0.06, 0.07, 0.02); arm.scale.set(1, 1.4, 1); g.add(arm);
+    const leg = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 8), m); leg.position.set(s * 0.035, 0.015, 0.035); g.add(leg);
+  }
+  return g;
+}
+function Claw3D(ctx) {
+  const S = baseScene(ctx, '#0a0812');
+  const cam = new THREE.PerspectiveCamera(46, 1, 0.05, 20);
+  cam.position.set(0, 1.0, 1.55); cam.lookAt(0, 0.45, 0);
+  S.add(new THREE.HemisphereLight('#f0e8ff', '#20140c', 0.45));
+  const top = new THREE.PointLight('#fff0e0', 1.2, 3, 2); top.position.set(0, 1.0, 0.25); S.add(top);
+  const pinkL = new THREE.PointLight('#ff6ad0', 0.6, 3, 2); pinkL.position.set(-0.6, 0.5, 0.5); S.add(pinkL);
+  const W = 0.5, DZ = 0.4, CH = { x0: 0.3, z0: 0.2 };
+  const floorTex = canvasTexture(256, 256, (g, w, h) => { g.fillStyle = '#c87aa8'; g.fillRect(0, 0, w, h); for (let i = 0; i < 40; i++) { g.fillStyle = ['#ff9ad0', '#ffe066', '#9ad8ff'][i % 3]; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 6 + Math.random() * 6, 0, TAU); g.fill(); } });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W * 2, DZ * 2), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.8 })); floor.rotation.x = -Math.PI / 2; S.add(floor);
+  const backTex = canvasTexture(512, 512, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#2a0a4a'); gr.addColorStop(1, '#8a1a5a'); g.fillStyle = gr; g.fillRect(0, 0, w, h); for (let i = 0; i < 30; i++) { g.fillStyle = 'rgba(255,255,255,0.6)'; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 3 + Math.random() * 5, 0, TAU); g.fill(); } });
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(W * 2, 1.0), new THREE.MeshStandardMaterial({ map: backTex, roughness: 0.7 })); back.position.set(0, 0.5, -DZ); S.add(back);
+  const glassM = new THREE.MeshPhysicalMaterial({ color: '#dff0ff', roughness: 0.02, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide });
+  for (const s of [-1, 1]) { const gl = new THREE.Mesh(new THREE.PlaneGeometry(DZ * 2, 1.0), glassM); gl.rotation.y = Math.PI / 2; gl.position.set(s * W, 0.5, 0); S.add(gl); }
+  const frameM = new THREE.MeshStandardMaterial({ color: '#ff3a8a', roughness: 0.3, metalness: 0.3 });
+  for (const x of [-W, W]) for (const z of [-DZ, DZ]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.05, 0.03), frameM); p.position.set(x, 0.52, z); S.add(p); }
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(W * 2 + 0.06, 0.06, DZ * 2 + 0.06), frameM); roof.position.y = 1.05; S.add(roof);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.22), new THREE.MeshBasicMaterial({ map: neonSignTex('夾娃娃', '#ff3fb4'), toneMapped: false })); sign.position.set(0, 1.2, DZ + 0.04); S.add(sign);
+  // 出口（右前角）
+  const chuteM = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.05, transparent: true, opacity: 0.35, depthWrite: false });
+  const chute = new THREE.Mesh(new THREE.BoxGeometry(W - CH.x0, 0.16, DZ - CH.z0), chuteM); chute.position.set((W + CH.x0) / 2, 0.08, (DZ + CH.z0) / 2); S.add(chute);
+  const hole = new THREE.Mesh(new THREE.PlaneGeometry(W - CH.x0 - 0.02, DZ - CH.z0 - 0.02), new THREE.MeshBasicMaterial({ color: '#111' })); hole.rotation.x = -Math.PI / 2; hole.position.set((W + CH.x0) / 2, 0.161, (DZ + CH.z0) / 2); S.add(hole);
+  // 爪子
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(W * 2, 0.02, 0.02), new THREE.MeshStandardMaterial({ color: '#ccc', metalness: 1, roughness: 0.2 })); rail.position.y = 0.98; S.add(rail);
+  const claw = new THREE.Group(); S.add(claw);
+  const metal = new THREE.MeshStandardMaterial({ color: '#c8a040', metalness: 0.9, roughness: 0.3, emissive: '#3a2a00', emissiveIntensity: 0.4 });
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.05, 16), metal); claw.add(hub);
+  const prongs = [];
+  for (let i = 0; i < 3; i++) {
+    const a = i / 3 * TAU, pv = new THREE.Group(); pv.position.set(Math.cos(a) * 0.025, -0.025, Math.sin(a) * 0.025); pv.rotation.y = -a; claw.add(pv);
+    const up = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.07, 0.008), metal); up.position.set(0, -0.035, 0); pv.add(up);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.035, 0.008), metal); tip.position.set(-0.012, -0.075, 0); tip.rotation.z = 0.6; pv.add(tip);
+    prongs.push(pv);
+  }
+  const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 1, 6), new THREE.MeshStandardMaterial({ color: '#333' })); S.add(cable);
+  const KINDS = [['bear', '#c88a52'], ['bear', '#f2d2a8'], ['bunny', '#ffffff'], ['bunny', '#ffc0d8'], ['cat', '#9a9aa8'], ['cat', '#ffb060'], ['bear', '#7a5a9a'], ['bunny', '#aee0ff']];
+  const NAMES = { bear: '小熊', bunny: '兔兔', cat: '貓咪' };
+  let moveAt = 0, plush = [], cx = 0, cz = 0, tx = 0, tz = 0, cy = 0.85, state, timer, tries, won, over, playing, t, endT, grabbed = null, open = 1, floats = [];
+  function placePlush() {
+    plush.forEach(p => S.remove(p.g)); plush = [];
+    for (let i = 0; i < 16; i++) {
+      let x, z, ok = false, n = 0;
+      while (!ok && n++ < 40) { x = rand(-W + 0.08, W - 0.08); z = rand(-DZ + 0.08, DZ - 0.08); ok = !(x > CH.x0 - 0.05 && z > CH.z0 - 0.05) && plush.every(p => Math.hypot(p.x - x, p.z - z) > 0.11); }
+      const [kind, col] = KINDS[i % KINDS.length]; const g = makePlush(kind, col);
+      g.position.set(x, 0, z); g.rotation.y = rand(-0.8, 0.8) + (z < 0 ? 0 : 0); S.add(g);
+      plush.push({ g, x, z, kind, y: 0 });
+    }
+  }
+  const api = {
+    is3d: true, scene: S, camera: cam,
+    init() { placePlush(); cx = 0; cz = 0; tx = 0; tz = 0; cy = 0.85; tries = 2; won = []; over = false; playing = false; t = 0; endT = 0; grabbed = null; open = 1; state = 'idle'; timer = 15; },
+    start() { playing = true; state = 'move'; timer = 15; moveAt = performance.now(); },
+    down(x, y) { api.move(x, y); },
+    move(x, y) { if (state !== 'move') return; tx = clamp((x / innerWidth - 0.5) * 1.6, -W + 0.06, W - 0.06); tz = clamp((y / innerHeight - 0.45) * 1.4, -DZ + 0.06, DZ - 0.06); },
+    up() { if (state === 'move' && playing && performance.now() - moveAt > 400) { state = 'drop'; ctx.sfx.drip(); } },
+    update(dt) {
+      t += dt;
+      if (state === 'move') { timer -= dt; cx += (tx - cx) * Math.min(1, dt * 4); cz += (tz - cz) * Math.min(1, dt * 4); if (timer <= 0) state = 'drop'; }
+      else if (state === 'drop') {
+        let floorY = 0.12; for (const p of plush) if (Math.hypot(p.x - cx, p.z - cz) < 0.07) floorY = Math.max(floorY, p.y + 0.26);
+        cy -= dt * 0.35; if (cy <= floorY) { cy = floorY; state = 'grab'; timer = 0.6; }
+      } else if (state === 'grab') {
+        open = Math.max(0, open - dt * 2.5); timer -= dt;
+        if (timer <= 0) {
+          let best = null, bd = 1; for (const p of plush) { const d = Math.hypot(p.x - cx, p.z - cz); if (d < bd) { bd = d; best = p; } }
+          const chance = bd < 0.04 ? 0.8 : bd < 0.07 ? 0.45 : bd < 0.09 ? 0.15 : 0;
+          if (best && Math.random() < chance) grabbed = best;
+          state = 'lift';
+        }
+      } else if (state === 'lift') {
+        cy += dt * 0.3;
+        if (grabbed && cy > 0.4 && !grabbed.slipChecked) { grabbed.slipChecked = true; if (Math.random() < 0.25) { grabbed.y = 0; grabbed.g.position.y = 0; grabbed = null; ctx.sfx.thunk(); floats.push(floatText(S, '滑掉了…', new THREE.Vector3(cx, 0.5, cz + 0.1), '#ffffff')); } }
+        if (cy >= 0.85) { cy = 0.85; state = grabbed ? 'carry' : 'reset'; timer = 0.5; }
+      } else if (state === 'carry') {
+        const gx = (W + CH.x0) / 2, gz = (DZ + CH.z0) / 2; cx += (gx - cx) * Math.min(1, dt * 3); cz += (gz - cz) * Math.min(1, dt * 3);
+        if (Math.hypot(gx - cx, gz - cz) < 0.01) { state = 'release'; timer = 0.6; }
+      } else if (state === 'release') {
+        open = Math.min(1, open + dt * 2.5); timer -= dt;
+        if (grabbed) { grabbed.fall = (grabbed.fall || 0) + dt; grabbed.g.position.y -= dt * 1.5; }
+        if (timer <= 0) {
+          if (grabbed) { S.remove(grabbed.g); plush.splice(plush.indexOf(grabbed), 1); won.push(grabbed); ctx.sfx.win(); floats.push(floatText(S, `夾到${NAMES[grabbed.kind]}！`, new THREE.Vector3(0.3, 0.45, 0.35), '#ff7ac8')); grabbed = null; }
+          state = 'reset'; timer = 0.4;
+        }
+      } else if (state === 'reset') {
+        open = Math.min(1, open + dt * 2.5); timer -= dt;
+        cx += (0 - cx) * Math.min(1, dt * 3); cz += (0 - cz) * Math.min(1, dt * 3);
+        if (timer <= 0) { tries--; if (tries > 0 && playing) { state = 'move'; timer = 15; tx = cx; tz = cz; moveAt = performance.now(); } else { state = 'idle'; playing = false; over = true; endT = 1.0; } }
+      }
+      if (grabbed && state !== 'release') { grabbed.g.position.set(cx, cy - 0.27, cz); grabbed.y = 0; }
+      claw.position.set(cx, cy, cz); claw.rotation.y = Math.sin(t * 2) * 0.05;
+      prongs.forEach(p => { p.rotation.z = -0.15 - open * 0.55; });
+      rail.position.z = cz;
+      cable.position.set(cx, (0.98 + cy) / 2, cz); cable.scale.y = Math.max(0.01, 0.98 - cy);
+      tickFloats(S, floats, dt, 0.2);
+      if (over) endT -= dt;
+    },
+    status() { return playing || over ? `剩 ${tries} 次　　夾到 ${won.length} 隻　　${state === 'move' ? `倒數 ${Math.max(0, Math.ceil(timer))} 秒・${ctx.isTouch ? '拖曳移動、放開下爪' : '移動滑鼠、點一下下爪'}` : ''}` : ''; },
+    get done() { return over && endT <= 0; },
+    result() {
+      const prize = won.length * 45;
+      return { title: won.length ? `夾到 ${won.map(w => NAMES[w.kind]).join('、')}！` : '沒夾到…', prize, msg: won.length ? '娃娃可以換成 $45 一隻，老闆說手感不錯。' : '爪子要對準娃娃正上方，提起來時還是可能會滑掉。' };
+    },
+    dispose() { },
+  };
   return api;
 }

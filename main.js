@@ -98,7 +98,7 @@ function makeGLB(json, bin) {
 }
 // 下載進度（位元組）
 const prog = { loaded: 0, total: 0 };
-const AV = '?v=20261210k'; // 資產版本，更新模型時改這裡
+const AV = '?v=20261210l'; // 資產版本，更新模型時改這裡
 function showProgress(label) {
   const p = prog.total ? prog.loaded / prog.total : 0;
   bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
@@ -202,7 +202,7 @@ async function loadWorld() {
   if (failed.includes('stalls')) { buildFallbackStalls(root); stallsBReady = true; }
   if (failed.length && !FALLBACK) setTimeout(() => ui.toast('部分模型沒有載入成功，已改用簡易版顯示。'), 2500);
   processRoot(root);
-  buildPusherMachine();
+  buildPusherMachine(); buildMachines();
   makeSigns();
   makeWater();
   makeLights();
@@ -294,13 +294,13 @@ async function loadStallsB() {
     try {
       const g = await loadModel(A + 'stalls_b.json' + AV, '載入後段攤位', 6e6);
       const signs = processRoot(g.scene);
-      makeSigns(signs); addStallLights(); if (!MIN) makeSteam(); buildPusherMachine(); placeBosses();
+      makeSigns(signs); addStallLights(); if (!MIN) makeSteam(); buildPusherMachine(); buildMachines(); placeBosses();
       stallsBReady = true; dirty = true;
     } catch (e) { console.warn('後段攤位載入失敗，稍後重試', e); await new Promise(r => setTimeout(r, 3000 * (attempt + 1))); }
   }
   if (!stallsBReady) { // 三次都失敗：後段用簡易攤位補上
     const root = new THREE.Group(); buildFallbackStalls(root, true); const signs = processRoot(root);
-    makeSigns(signs); addStallLights(); buildPusherMachine(); placeBosses(); stallsBReady = true;
+    makeSigns(signs); addStallLights(); buildPusherMachine(); buildMachines(); placeBosses(); stallsBReady = true;
   }
   stallsBLoading = false;
 }
@@ -511,7 +511,7 @@ function makeSigns(list = signMeshes) {
     tex.wrapS = THREE.RepeatWrapping; tex.repeat.x = 1;
     m.material = signMat(tex, k);
   }
-  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演推幣機旋轉木馬雜耍魔術雞蛋糕阿嬤豆花老滷味蚵仔麵線現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
+  const allText = STALLS.map(s => s.name + (s.item || '')).join('') + '月光夜市摩天輪旋轉咖啡杯街頭表演推幣機旋轉木馬雜耍魔術雞蛋糕阿嬤豆花老滷味蚵仔麵線九宮格彈珠台夾娃娃機現點現做獎金現場發一次慢慢看不用客氣歡迎參觀$0123456789' + Object.values(FILL_NAMES).join('') + SHOP_NAMES.join('') + '冰果室鐘錶眼鏡中藥行當舖刻印旅社卡拉OK藥局電器行牙科補習班銀樓';
   Promise.all([document.fonts.load(`900 80px "Noto Serif TC"`, allText), document.fonts.load(`700 40px "LXGW WenKai TC"`, allText)]).then(() => redraws.forEach(f => f())).catch(() => { });
 }
 
@@ -682,6 +682,41 @@ function pickTarget(n) {
 }
 
 
+
+
+/* ---------------- 街上的遊戲機台：九宮格、彈珠台、夾娃娃機 ---------------- */
+const machinesBuilt = new Set();
+function buildMachines() {
+  const defs = [['fill5_phone', 'ninegrid'], ['fill7_toys', 'pachinko'], ['fill8_juice', 'claw']];
+  for (const [id, kind] of defs) {
+    if (machinesBuilt.has(id)) continue;
+    const f = P['Front_' + id], b = P['Boss_' + id]; if (!f || !b) continue;
+    machinesBuilt.add(id);
+    const dir = b.pos.clone().sub(f.pos); dir.y = 0; dir.normalize();
+    const g = new THREE.Group(); g.position.copy(f.pos).addScaledVector(dir, 0.75); g.rotation.y = Math.atan2(-dir.x, -dir.z); scene.add(g);
+    const neon = (txt, glow) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.26), signMat(neonSign(txt, '#14060a', '#fff', glow, 512, 160), 1.4)); return s; };
+    if (kind === 'claw') {
+      const pink = new THREE.MeshStandardMaterial({ color: '#ff3a8a', roughness: 0.3, metalness: 0.3 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.8, 0.75), pink); base.position.y = 0.4; g.add(base);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.9, 0.7), new THREE.MeshPhysicalMaterial({ color: '#e0f4ff', roughness: 0.02, transparent: true, opacity: 0.15, depthWrite: false })); glass.position.y = 1.25; g.add(glass);
+      const cols = ['#c88a52', '#ffffff', '#ffc0d8', '#9a9aa8', '#ffb060', '#aee0ff'];
+      for (let i = 0; i < 9; i++) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), new THREE.MeshStandardMaterial({ color: cols[i % cols.length], roughness: 0.95 })); m.position.set(-0.25 + (i % 3) * 0.25, 0.88 + (i > 5 ? 0.1 : 0), -0.2 + ((i / 3) | 0) * 0.2); g.add(m); }
+      const topB = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.2, 0.75), pink); topB.position.y = 1.8; g.add(topB);
+      const s = neon('夾娃娃', '#ff3fb4'); s.position.set(0, 1.8, 0.38); g.add(s);
+    } else if (kind === 'pachinko') {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.55, 0.35), new THREE.MeshStandardMaterial({ color: '#2246a8', roughness: 0.35, metalness: 0.3 })); body.position.y = 0.78; g.add(body);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.85), new THREE.MeshStandardMaterial({ color: '#4a1a6a', emissive: '#2a0a4a', emissiveIntensity: 0.6, roughness: 0.4 })); face.position.set(0, 1.0, 0.176); g.add(face);
+      for (let r = 0; r < 7; r++) for (let c = 0; c < 6; c++) { const pin = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 4), new THREE.MeshStandardMaterial({ color: '#ddd', metalness: 1, roughness: 0.2 })); pin.position.set(-0.24 + c * 0.095 + (r % 2) * 0.045, 0.7 + r * 0.09, 0.18); g.add(pin); }
+      const s = neon('彈珠台', '#22c7ff'); s.position.set(0, 1.62, 0.18); g.add(s);
+    } else {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.08), new THREE.MeshStandardMaterial({ color: '#8a1a1a', roughness: 0.4 })); frame.position.y = 1.3; g.add(frame);
+      for (let i = 0; i < 9; i++) { const p = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), new THREE.MeshStandardMaterial({ color: '#f6ead2', roughness: 0.5 })); p.position.set(-0.27 + (i % 3) * 0.27, 1.57 - ((i / 3) | 0) * 0.27, 0.045); g.add(p); }
+      for (const x of [-0.4, 0.4]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.9, 0.05), new THREE.MeshStandardMaterial({ color: '#5a3418' })); leg.position.set(x, 0.45, 0); g.add(leg); }
+      const s = neon('九宮格', '#ffb000'); s.position.set(0, 1.9, 0.05); g.add(s);
+    }
+    const l = new THREE.PointLight('#ffcf8a', 1.0, 4, 2); l.position.set(0, 1.6, 0.6); g.add(l);
+  }
+}
 
 /* ---------------- 街上的推幣機台 ---------------- */
 let pusherBuilt = false;
