@@ -99,7 +99,7 @@ function makeGLB(json, bin) {
 }
 // 下載進度（位元組）
 const prog = { loaded: 0, total: 0 };
-const AV = '?v=20261210n'; // 資產版本，更新模型時改這裡
+const AV = '?v=20261210o'; // 資產版本，更新模型時改這裡
 function showProgress(label) {
   const p = prog.total ? prog.loaded / prog.total : 0;
   bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
@@ -930,7 +930,7 @@ function setupBusker() {
   }
 }
 function tipBusker() {
-  if (!ui.trySpend(10)) return;
+  if (!ui.trySpend(10)) return; if (ui.tipped) ui.tipped('busker');
   if (busker) { play(busker, 'Wave', 0.25); waveT = 2.6; }
   ui.toast('你打賞了 <strong>$10</strong>，歌手笑著跟你揮手：「謝謝！下一首送給你！」');
   songStep = 0;
@@ -939,7 +939,7 @@ function onRideInteract(id) {
   const r = RIDES.find(x => x.id === id); if (!r) return false;
   if (r.type === 'tip') { if (id === 'juggler') tipJuggler(); else if (id === 'magician') tipMagician(); else tipBusker(); return true; }
   if (!ui.trySpend(r.price)) return true;
-  startRide(id); return true;
+  startRide(id); if (riding && ui.rideDone) ui.rideDone(id); return true;
 }
 function pushOut(x, z) {
   for (const c of colliders) { const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz); if (d < c.r && d > 1e-4) { x = c.x + dx / d * c.r; z = c.z + dz / d * c.r; } }
@@ -1119,8 +1119,8 @@ function magicTrick() {
     if (a.AC) [1568, 2093, 2637, 3136].forEach((f, i) => { const o = a.AC.createOscillator(), g = a.AC.createGain(); o.type = 'sine'; o.frequency.value = f; const t = a.AC.currentTime + i * 0.07; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06 * (1 - d / 12) + 0.0002, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6); o.connect(g); g.connect(a.master); o.start(t); o.stop(t + 0.7); });
   }
 }
-function tipJuggler() { if (!ui.trySpend(10)) return; PERF.high = 3.5; ui.toast('你打賞了 <strong>$10</strong>，雜耍藝人把球拋得超高：「謝謝老闆！」'); }
-function tipMagician() { if (!ui.trySpend(10)) return; PERF.trickT = 0; ui.toast('你打賞了 <strong>$10</strong>，魔術師對你眨眨眼，馬上再變一次！'); }
+function tipJuggler() { if (!ui.trySpend(10)) return; if (ui.tipped) ui.tipped('juggler'); PERF.high = 3.5; ui.toast('你打賞了 <strong>$10</strong>，雜耍藝人把球拋得超高：「謝謝老闆！」'); }
+function tipMagician() { if (!ui.trySpend(10)) return; if (ui.tipped) ui.tipped('magician'); PERF.trickT = 0; ui.toast('你打賞了 <strong>$10</strong>，魔術師對你眨眨眼，馬上再變一次！'); }
 // 雜耍的鼓聲、魔術的神祕長音（依距離調整音量）
 let perfGain = null, padNodes = null;
 function performerAudio(dt) {

@@ -220,7 +220,7 @@ function Goldfish3D(ctx) {
     get done() { return over && endT <= 0; },
     result() {
       const g = caught.filter(f => f.gold).length, n = caught.length - g, prize = n * 15 + g * 120;
-      return { title: caught.length ? `撈到 ${caught.length} 條！` : '紙網破了…', prize,
+      return { stats: { caught: caught.length, gold: g }, title: caught.length ? `撈到 ${caught.length} 條！` : '紙網破了…', prize,
         msg: g ? '連金魚都撈到了，老闆臉都綠了。' : caught.length >= 5 ? '手很穩喔，老闆說你是高手。' : caught.length ? '不錯喔，慢慢移動紙網會撐更久。' : '紙網放進水裡別動太快，等魚游過來再撈。' };
     },
     dispose() { },
@@ -348,7 +348,7 @@ function Rings3D(ctx) {
     },
     status() { return playing || over ? `剩 ${left} 個圈　　獎金 $${score}　　↑ 往上滑丟出去` : ''; },
     get done() { return over && endT <= 0; },
-    result() { const n = bottles.filter(b => b.ringed).length; return { title: n ? `套中 ${n} 瓶！` : '一瓶都沒套中', prize: score, msg: score >= 120 ? '後排都套得到，老闆開始緊張了。' : n ? '丟出去的時候手腕放輕一點，圈圈比較穩。' : '滑的速度決定距離，先試試前排的瓶子。' }; },
+    result() { const n = bottles.filter(b => b.ringed).length; return { stats: { rings: n }, title: n ? `套中 ${n} 瓶！` : '一瓶都沒套中', prize: score, msg: score >= 120 ? '後排都套得到，老闆開始緊張了。' : n ? '丟出去的時候手腕放輕一點，圈圈比較穩。' : '滑的速度決定距離，先試試前排的瓶子。' }; },
     dispose() { },
   };
   return api;
@@ -435,7 +435,7 @@ function Darts3D(ctx) {
     },
     status() { return playing || over ? `剩 ${left} 支飛鏢　　獎金 $${score}　　${ctx.isTouch ? '拖曳瞄準，放開射出' : '移動瞄準，點一下射出'}` : ''; },
     get done() { return over && endT <= 0; },
-    result() { const n = balloons.filter(b => !b.alive).length; return { title: n ? `射破 ${n} 顆！` : '一顆都沒破', prize: score, msg: n >= 8 ? '百發百中，老闆要去補氣球了。' : n ? '準心晃到中間時放開最準。' : '準心會晃，等它晃回中間再放手。' }; },
+    result() { const n = balloons.filter(b => !b.alive).length; return { stats: { pops: n, gold: balloons.filter(b => !b.alive && b.gold).length }, title: n ? `射破 ${n} 顆！` : '一顆都沒破', prize: score, msg: n >= 8 ? '百發百中，老闆要去補氣球了。' : n ? '準心晃到中間時放開最準。' : '準心會晃，等它晃回中間再放手。' }; },
     dispose() { },
   };
   const shardGeo = new THREE.PlaneGeometry(0.04, 0.03);
@@ -590,7 +590,7 @@ function Pusher3D(ctx) {
     get done() { return over && endT <= 0; },
     result() {
       const prize = Math.round(stock * 2.5);
-      return { title: won ? `推下來 ${won} 枚！` : '金幣都卡在邊邊…', prize, msg: won >= 20 ? '整排一起掉，旁邊的人都在看你！' : won ? `手上剩 ${stock} 枚代幣，每枚換 $2.5。` : '投在推板正前方，金幣比較容易被推下去。' };
+      return { stats: { won }, title: won ? `推下來 ${won} 枚！` : '金幣都卡在邊邊…', prize, msg: won >= 20 ? '整排一起掉，旁邊的人都在看你！' : won ? `手上剩 ${stock} 枚代幣，每枚換 $2.5。` : '投在推板正前方，金幣比較容易被推下去。' };
     },
     dispose() { coins = []; world = null; api.cashout = null; },
   };
@@ -685,7 +685,7 @@ function NineGrid3D(ctx) {
     get done() { return over && endT <= 0; },
     result() {
       const n = panels.filter(p => p.down).length;
-      return { title: n === 9 ? '九格全倒！' : n ? `打倒 ${n} 格、${lines} 條線` : '一格都沒倒', prize: score,
+      return { stats: { down: n, lines }, title: n === 9 ? '九格全倒！' : n ? `打倒 ${n} 格、${lines} 條線` : '一格都沒倒', prize: score,
         msg: n === 9 ? '全倒！老闆說今天第一次看到。' : lines ? '連線有加碼，下次瞄準同一排試試。' : n ? '準心晃到中間再放手，命中率會更高。' : '球會受手晃影響，等準心晃回中間再丟。' };
     },
     dispose() { },
@@ -707,6 +707,7 @@ function NineGrid3D(ctx) {
 /* =====================================================================
    彈珠台：按住蓄力、放開發射，釘陣彈跳後落入分數洞（台面 2D 物理）
    ===================================================================== */
+let PACH_HIT30 = 0;
 function Pachinko3D(ctx) {
   const S = baseScene(ctx, '#0c0814');
   const cam = new THREE.PerspectiveCamera(42, 1, 0.05, 30);
@@ -749,7 +750,7 @@ function Pachinko3D(ctx) {
   let balls = [], left, score, over, playing, t, endT, charge = 0, charging = false, chargeAt = 0, floats = [];
   const api = {
     is3d: true, scene: S, camera: cam,
-    init() { balls.forEach(b => board.remove(b.m)); balls = []; left = 10; score = 0; over = false; playing = false; t = 0; endT = 0; charge = 0; charging = false; },
+    init() { PACH_HIT30 = 0; balls.forEach(b => board.remove(b.m)); balls = []; left = 10; score = 0; over = false; playing = false; t = 0; endT = 0; charge = 0; charging = false; },
     start() { playing = true; },
     down() { if (playing && left > 0) { charging = true; chargeAt = performance.now(); } },
     move() { },
@@ -793,7 +794,7 @@ function Pachinko3D(ctx) {
           // 落到底部分數洞
           if (!b.inLane && b.y < 0.05) {
             const i = clamp(Math.floor((b.x + 0.5) / sw), 0, 8), v = SLOTS[i];
-            b.done = true; score += v; board.remove(b.m);
+            b.done = true; score += v; board.remove(b.m); if (v >= 30) PACH_HIT30++;
             if (v > 0) { ctx.sfx.coin(); floats.push(floatText(S, '+$' + v, new THREE.Vector3(-0.5 + (i + 0.5) * sw, 0.35, 0.3), v >= 30 ? '#ff7a5a' : '#ffe066')); if (v >= 30) setTimeout(ctx.sfx.win, 120); } else ctx.sfx.thunk();
           }
         }
@@ -806,7 +807,7 @@ function Pachinko3D(ctx) {
     },
     status() { return playing || over ? `剩 ${left} 顆彈珠　　獎金 $${score}　　${charging ? '力道 ' + Math.round(charge * 100) + '%' : (ctx.isTouch ? '按住蓄力、放開發射' : '按住滑鼠蓄力、放開發射')}` : ''; },
     get done() { return over && endT <= 0; },
-    result() { return { title: score ? `彈珠台得到 $${score}` : '一分都沒拿到', prize: score, msg: score >= 60 ? '中間的 30 被你打進去好幾次！' : score ? '力道三到七成最容易落進中間。' : '力道太小會掉回來，太大會一路滾到左邊，抓個中間值試試。' }; },
+    result() { return { stats: { hit30: PACH_HIT30 }, title: score ? `彈珠台得到 $${score}` : '一分都沒拿到', prize: score, msg: score >= 60 ? '中間的 30 被你打進去好幾次！' : score ? '力道三到七成最容易落進中間。' : '力道太小會掉回來，太大會一路滾到左邊，抓個中間值試試。' }; },
     dispose() { },
   };
   return api;
@@ -936,7 +937,7 @@ function Claw3D(ctx) {
     get done() { return over && endT <= 0; },
     result() {
       const prize = won.length * 45;
-      return { title: won.length ? `夾到 ${won.map(w => NAMES[w.kind]).join('、')}！` : '沒夾到…', prize, msg: won.length ? '娃娃可以換成 $45 一隻，老闆說手感不錯。' : '爪子要對準娃娃正上方，提起來時還是可能會滑掉。' };
+      return { stats: { dolls: won.length }, title: won.length ? `夾到 ${won.map(w => NAMES[w.kind]).join('、')}！` : '沒夾到…', prize, msg: won.length ? '娃娃可以換成 $45 一隻，老闆說手感不錯。' : '爪子要對準娃娃正上方，提起來時還是可能會滑掉。' };
     },
     dispose() { },
   };

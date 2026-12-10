@@ -101,6 +101,19 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 .stamp.got{border:3px solid #c8321f;color:#c8321f;font-weight:700;transform:rotate(-8deg)}
 .stamp.got::after{content:"吃過";position:absolute;bottom:10%;font-size:11px;letter-spacing:.2em;font-family:var(--font-sign)}
 
+/* 成就 */
+.ach-list{list-style:none;margin:0 0 4px;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:52vh;overflow-y:auto}
+.ach{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:12px;border:2px dashed rgba(42,23,18,.22);color:var(--ink-soft);line-height:1.3}
+.ach .ai{font-size:24px;flex:none;width:30px;text-align:center;filter:grayscale(1);opacity:.6}
+.ach b{display:block;font-size:15px}
+.ach small{display:block;font-size:12px}
+.ach.got{border:2px solid #c8321f;color:var(--ink);background:rgba(200,50,31,.06)}
+.ach.got .ai{filter:none;opacity:1}
+.ach.got b{color:#c8321f}
+.confirm{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px;color:var(--ink)}
+.toast .ach-t{display:block;font-size:12px;letter-spacing:.25em;color:var(--lantern)}
+@media (max-width:560px){.ach-list{grid-template-columns:1fr}}
+
 /* 小遊戲 */
 #gamePanel{padding:0;background:#0b0814}
 #mgCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
@@ -123,6 +136,7 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
     <div class="wallet" aria-label="錢包"><span class="coin"></span>NT$ <b id="coins">300</b></div>
     <button class="chip" id="stampBtn">小吃集章 <b id="stampN">0</b>/<span id="stampT">13</span></button>
     <span class="spacer"></span>
+    <button class="chip" id="achBtn">成就 <b id="achN">0</b>/14</button>
     <button class="chip" id="qualityBtn">畫質：高</button>
     <button class="chip" id="muteBtn">聲音：開</button>
   </div>
@@ -148,6 +162,18 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
     </div>
   </div>
 
+  <div id="achPanel" class="overlay" hidden>
+    <div class="board" role="dialog" aria-labelledby="achTitle">
+      <h2 id="achTitle">夜市成就</h2>
+      <p class="says" id="achSays"></p>
+      <ul class="ach-list" id="achList"></ul>
+      <div class="row-btns">
+        <button class="btn-plain" id="achReset">重新開始</button>
+        <span class="confirm" id="achConfirm" hidden>錢、集章和成就都會歸零，確定嗎？<button class="btn-plain" id="achNo">取消</button><button class="btn-red" id="achYes">確定重來</button></span>
+        <button class="btn-red" id="achClose">收起來</button>
+      </div>
+    </div>
+  </div>
   <div id="stampPanel" class="overlay" hidden>
     <div class="board" role="dialog" aria-labelledby="stampTitle">
       <h2 id="stampTitle">小吃集章卡</h2>
@@ -170,7 +196,7 @@ button:focus-visible{outline:3px solid var(--neon);outline-offset:2px}
 
   <div id="start" class="overlay">
     <div class="neon">月光夜市</div>
-    <p class="tagline">一條台式夜市街，十三攤小吃、七種夜市遊戲，還有摩天輪和旋轉木馬。<br>口袋裡有 300 元，慢慢逛。</p>
+    <p class="tagline">一條台式夜市街，十三攤小吃、七種夜市遊戲，還有摩天輪、海盜船和高架小火車。<br>口袋裡有 300 元，慢慢逛。</p>
     <button class="big-btn" id="startBtn" disabled>載入中…</button>
     <div id="loading"><div class="loadtrack"><div id="loadBar"></div></div><p id="loadTxt">準備中…</p></div>
     <p class="controls" id="ctrlText">電腦：WASD／方向鍵走路，按住滑鼠拖曳轉頭，E 互動<br>手機：左下搖桿走路，右半邊拖曳轉頭</p>

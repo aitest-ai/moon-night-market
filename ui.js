@@ -69,17 +69,62 @@ export const FOODS=STALLS.filter(s=>s.type==='food');
 
 /* ---------------- 存檔 ---------------- */
 const SAVE_KEY='moonNightMarket_v1';
-let coins=300, stamps=new Set();
-try{const d=JSON.parse(localStorage.getItem(SAVE_KEY)||'null');if(d){coins=d.coins|0;stamps=new Set(d.stamps||[]);}}catch(e){}
+let coins=300, stamps=new Set(), ach={}, stats={earned:0,rides:[],tips:[],plays:0};
+function loadData(d){if(!d||typeof d.coins!=='number')return;coins=d.coins|0;stamps=new Set(d.stamps||[]);ach=(d.ach&&typeof d.ach==='object')?d.ach:{};
+  const st=d.stats||{};stats={earned:st.earned|0,rides:Array.isArray(st.rides)?st.rides:[],tips:Array.isArray(st.tips)?st.tips:[],plays:st.plays|0};}
+try{loadData(JSON.parse(localStorage.getItem(SAVE_KEY)||'null'));}catch(e){}
 const hotData=(window.claude&&window.claude.hot&&window.claude.hot.data)||null;
-if(hotData&&typeof hotData.coins==='number'){coins=hotData.coins;stamps=new Set(hotData.stamps||[]);}
-function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify({coins,stamps:[...stamps]}));}catch(e){}}
-function refreshHud(){$('#coins').textContent=coins;$('#stampN').textContent=[...stamps].filter(id=>FOODS.some(f=>f.id===id)).length;const t=document.getElementById('stampT');if(t)t.textContent=FOODS.length;}
+if(hotData)loadData(hotData);
+function snap(){return{coins,stamps:[...stamps],ach,stats};}
+function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(snap()));}catch(e){}}
+
+/* ---------------- 成就 ---------------- */
+const RIDE_IDS=['ferris','cups','carousel','pirate','train'], TIP_IDS=['busker','juggler','magician'];
+export const ACHIEVEMENTS=[
+  {id:'firstBite',icon:'🍢',name:'第一口',desc:'在夜市吃下第一份小吃'},
+  {id:'gourmet',icon:'🏮',name:'月光夜市美食家',desc:'集滿全部小吃章'},
+  {id:'goldfish',icon:'🐟',name:'撈魚小手',desc:'一次撈到 5 條以上的魚'},
+  {id:'goldFish',icon:'✨',name:'金魚到手',desc:'撈到一條金色的魚'},
+  {id:'sharp',icon:'🎯',name:'神射手',desc:'射氣球一次射破 8 顆以上'},
+  {id:'ringKing',icon:'⭕',name:'套圈高手',desc:'一次套中 4 瓶以上'},
+  {id:'nineAll',icon:'🧱',name:'九格全倒',desc:'九宮格九格全部打倒'},
+  {id:'claw',icon:'🧸',name:'夾娃娃達人',desc:'從夾娃娃機夾到娃娃'},
+  {id:'pusher',icon:'🪙',name:'推幣狂熱',desc:'推幣機一次推下 20 枚以上'},
+  {id:'pach30',icon:'🎰',name:'正中紅心',desc:'彈珠台打進中間的 30 號洞'},
+  {id:'ferris',icon:'🎡',name:'俯瞰夜市',desc:'搭一次摩天輪'},
+  {id:'allRides',icon:'🎢',name:'遊樂園制霸',desc:'五種遊樂設施都搭過'},
+  {id:'patron',icon:'🎭',name:'街頭藝術贊助人',desc:'歌手、雜耍、魔術師都打賞過'},
+  {id:'rich',icon:'💰',name:'夜市小富翁',desc:'從遊戲累計贏得 $1000'},
+];
+function unlock(id){
+  if(ach[id])return;const a=ACHIEVEMENTS.find(x=>x.id===id);if(!a)return;ach[id]=Date.now();save();refreshHud();
+  setTimeout(()=>{try{sfx.ach();}catch(e){}toast(`<span class="ach-t">成就解鎖</span>${a.icon} <strong>${a.name}</strong><br><small>${a.desc}</small>`);},700);
+}
+function checkGame(game,r){
+  const st=r.stats||{};stats.plays++;
+  if(game==='goldfish'){if(st.caught>=5)unlock('goldfish');if(st.gold>0)unlock('goldFish');}
+  if(game==='darts'&&st.pops>=8)unlock('sharp');
+  if(game==='rings'&&st.rings>=4)unlock('ringKing');
+  if(game==='ninegrid'&&st.down===9)unlock('nineAll');
+  if(game==='claw'&&st.dolls>0)unlock('claw');
+  if(game==='pusher'&&st.won>=20)unlock('pusher');
+  if(game==='pachinko'&&st.hit30>0)unlock('pach30');
+  save();
+}
+function rideDone(id){
+  if(!RIDE_IDS.includes(id))return;if(!stats.rides.includes(id)){stats.rides.push(id);save();}
+  if(id==='ferris')unlock('ferris');if(RIDE_IDS.every(k=>stats.rides.includes(k)))unlock('allRides');
+}
+function tipped(id){
+  if(!TIP_IDS.includes(id))return;if(!stats.tips.includes(id)){stats.tips.push(id);save();}
+  if(TIP_IDS.every(k=>stats.tips.includes(k)))unlock('patron');
+}
+function refreshHud(){const an=document.getElementById('achN');if(an)an.textContent=ACHIEVEMENTS.filter(a=>ach[a.id]).length;$('#coins').textContent=coins;$('#stampN').textContent=[...stamps].filter(id=>FOODS.some(f=>f.id===id)).length;const t=document.getElementById('stampT');if(t)t.textContent=FOODS.length;}
 let refillPending=false;
 function spend(n){coins-=n;refreshHud();save();
   if(coins<40&&!refillPending){refillPending=true;setTimeout(()=>{coins+=200;refreshHud();save();refillPending=false;
     toast('隔壁攤阿姨看你錢包快空了，塞給你 <strong>200 元</strong>：「多吃一點啦！」');sfx.coin();},1800);}}
-function earn(n){coins+=n;refreshHud();save();}
+function earn(n){coins+=n;stats.earned+=n;refreshHud();save();if(stats.earned>=1000)unlock('rich');}
 
 /* ---------------- 音效 ---------------- */
 let AC=null,master=null,muted=false;
@@ -120,6 +165,7 @@ const sfx={
   thunk(){tone(140,.12,'triangle',.25,.6);},
   whoosh(){noise(.2,.15,1800,.5);},
   win(){[660,880,1100,1320].forEach((f,i)=>tone(f,.18,'triangle',.12,0,i*.09));},
+  ach(){[784,988,1175,1568].forEach((f,i)=>tone(f,.22,'sine',.1,0,i*.07));tone(2093,.5,'triangle',.05,0,.3);},
   sad(){[520,440,350].forEach((f,i)=>tone(f,.25,'triangle',.1,0,i*.15));},
   tink(v){tone(2400+Math.random()*1800,.06,'sine',.03+.05*(v||.5));}
 };
@@ -150,10 +196,10 @@ function closeFood(){panel=null;$('#foodPanel').hidden=true;curFood=null;sync();
 $('#foodClose').addEventListener('click',closeFood);
 $('#foodBuy').addEventListener('click',()=>{
   const d=curFood;if(!d||coins<d.price)return;
-  const first=!stamps.has(d.id);stamps.add(d.id);sfx.coin();setTimeout(sfx.eat,250);
+  const first=!stamps.has(d.id);stamps.add(d.id);unlock('firstBite');sfx.coin();setTimeout(sfx.eat,250);
   closeFood();spend(d.price);
   toast(`吃了<strong>${d.item}</strong>。${d.eat}`+(first?`<br>集章 +1（${stamps.size}/${FOODS.length}）`:''));
-  if(first&&FOODS.every(f=>stamps.has(f.id)))setTimeout(()=>{sfx.win();toast(`${FOODS.length} 攤全部吃過！你是<strong>月光夜市美食家</strong>。`);if(ui.onAllStamps)setTimeout(ui.onAllStamps,1500);},1200);
+  if(first&&FOODS.every(f=>stamps.has(f.id)))setTimeout(()=>{unlock('gourmet');sfx.win();toast(`${FOODS.length} 攤全部吃過！你是<strong>月光夜市美食家</strong>。`);if(ui.onAllStamps)setTimeout(ui.onAllStamps,1500);},1200);
 });
 function openStamp(){
   panel='stamp';$('#stampPanel').hidden=false;sync();
@@ -163,6 +209,18 @@ function openStamp(){
 }
 function closeStamp(){panel=null;$('#stampPanel').hidden=true;sync();}
 $('#stampBtn').addEventListener('click',()=>{if(started&&!panel)openStamp();});
+function openAch(){
+  panel='ach';$('#achPanel').hidden=false;$('#achReset').hidden=false;$('#achConfirm').hidden=true;sync();
+  const n=ACHIEVEMENTS.filter(a=>ach[a.id]).length;
+  $('#achSays').textContent=`已解鎖 ${n} / ${ACHIEVEMENTS.length}。進度會自動存在這台裝置的瀏覽器裡。`;
+  $('#achList').innerHTML=ACHIEVEMENTS.map(a=>`<li class="ach${ach[a.id]?' got':''}"><span class="ai">${ach[a.id]?a.icon:'🔒'}</span><span><b>${a.name}</b><small>${a.desc}${a.id==='allRides'?`（${stats.rides.length}/5）`:a.id==='patron'?`（${stats.tips.length}/3）`:a.id==='rich'?`（$${Math.min(stats.earned,1000)}/1000）`:''}</small></span></li>`).join('');
+}
+function closeAch(){panel=null;$('#achPanel').hidden=true;sync();}
+$('#achBtn').addEventListener('click',()=>{if(started&&!panel)openAch();});
+$('#achClose').addEventListener('click',closeAch);
+$('#achReset').addEventListener('click',()=>{$('#achReset').hidden=true;$('#achConfirm').hidden=false;$('#achNo').focus();});
+$('#achNo').addEventListener('click',()=>{$('#achReset').hidden=false;$('#achConfirm').hidden=true;});
+$('#achYes').addEventListener('click',()=>{coins=300;stamps=new Set();ach={};stats={earned:0,rides:[],tips:[],plays:0};save();refreshHud();openAch();toast('進度已重新開始，錢包回到 <strong>$300</strong>。');});
 $('#stampClose').addEventListener('click',closeStamp);
 $('#fwBtn').addEventListener('click',()=>{closeStamp();if(ui.onAllStamps)ui.onAllStamps();});
 $('#muteBtn').addEventListener('click',()=>{muted=!muted;try{if(muted&&window.speechSynthesis)speechSynthesis.cancel();}catch(e){}if(master)master.gain.value=muted?0:.7;$('#muteBtn').textContent='聲音：'+(muted?'關':'開');});
@@ -201,7 +259,7 @@ function startGame(){
   $('#mgCash').hidden=!mg.cashout;
 }
 function showResult(){
-  mgState='result';$('#mgCash').hidden=true;const r=mg.result();if(r.prize>0){earn(r.prize);sfx.win();}else sfx.sad();
+  mgState='result';$('#mgCash').hidden=true;const r=mg.result();checkGame(mgDef.game,r);if(r.prize>0){earn(r.prize);sfx.win();}else sfx.sad();
   const card=$('#mgCard');card.hidden=false;const can=coins>=mgDef.price;
   card.innerHTML=`<h2>${r.title}</h2><p class="result-num">${r.prize>0?'+$'+r.prize:'$0'}</p><p class="says">${r.msg}</p>
    <div class="row-btns"><button class="btn-plain" id="mgLeave">離開</button><button class="btn-red" id="mgGo" ${can?'':'disabled'}>${can?`再玩一次 $${mgDef.price}`:'錢不夠'}</button></div>`;
@@ -271,7 +329,7 @@ function GoldfishGame(){
     status(){return playing?`紙網 ${Math.max(0,poi.dura|0)}%　　撈到 ${caught.length} 條`:'';},
     get done(){return over&&mgEndT<=0;},
     result(){const g=caught.filter(f=>f.gold).length,n=caught.length-g,prize=n*15+g*120;
-      return{title:caught.length?`撈到 ${caught.length} 條！`:'紙網破了…',prize,
+      return{stats:{caught:caught.length,gold:g},title:caught.length?`撈到 ${caught.length} 條！`:'紙網破了…',prize,
         msg:g?'連金魚都撈到了，老闆臉都綠了。':caught.length>=5?'手很穩喔，老闆說你是高手。':caught.length?'不錯喔，慢慢移動紙網會撐更久。':'紙網放進水裡別動太快，等魚游過來再撈。'};}
   };
   function ripple(x,y){parts.push({kind:'ripple',x,y,t:0,life:.8});}
@@ -382,7 +440,7 @@ function RingGame(){
     },
     status(){return playing||over?`剩 ${left} 個圈　　獎金 $${score}`:'';},
     get done(){return over&&mgEndT<=0;},
-    result(){const n=bottles.filter(b=>b.ringed).length;return{title:n?`套中 ${n} 瓶！`:'一瓶都沒套中',prize:score,
+    result(){const n=bottles.filter(b=>b.ringed).length;return{stats:{rings:n},title:n?`套中 ${n} 瓶！`:'一瓶都沒套中',prize:score,
       msg:score>=120?'後排都套得到，老闆開始緊張了。':n?'丟出去的時候手腕放輕一點，圈圈比較穩。':'滑的速度決定距離，先試試前排的瓶子。'};}
   };
   function drawBottle(g,b){
@@ -442,7 +500,7 @@ function DartGame(){
     },
     status(){return playing||over?`剩 ${left} 支飛鏢　　獎金 $${score}`:'';},
     get done(){return over&&mgEndT<=0;},
-    result(){const n=balloons.filter(b=>!b.alive).length;return{title:n?`射破 ${n} 顆！`:'一顆都沒破',prize:score,
+    result(){const n=balloons.filter(b=>!b.alive).length;return{stats:{pops:n},title:n?`射破 ${n} 顆！`:'一顆都沒破',prize:score,
       msg:n>=8?'百發百中，老闆要去補氣球了。':n?'準心晃到中間時放開最準。':'準心會晃，等它晃回中間再放手。'};}
   };
   function sway(){return{x:Math.sin(t*1.7)*16+Math.sin(t*3.3)*7,y:Math.cos(t*1.3)*13+Math.sin(t*2.9)*6};}
@@ -477,6 +535,8 @@ ui.audio=()=>({AC,master});
 ui.setRiding=r=>{$('#prompt').hidden=true;$('#hint').style.opacity=r?'1':'0';$('#hint').textContent=r?(isTouch?'拖曳畫面四處看・按「下車」離開':'拖曳轉頭四處看・按 E 或「下車」離開'):$('#hint').textContent;};
 function sync(){ui.started=started;ui.panel=panel;}
 ui.interact=id=>{interact(id);};
+ui.rideDone=rideDone;
+ui.tipped=tipped;
 ui.setPrompt=s=>{
   near=s;const pr=$('#prompt');
   if(s){pr.hidden=false;$('#promptName').textContent=s.name;$('#actText').textContent=s.type==='food'?`點一份（$${s.price}）`:s.type==='ride'?`搭乘（$${s.price}）`:s.type==='tip'?`打賞（$${s.price}）`:`玩${s.name}（$${s.price}）`;$('#actBtn').querySelector('kbd').hidden=isTouch;}
@@ -490,7 +550,7 @@ ui.mgTick=dt=>{
   if(mgState==='play'){mg.update(dt);if(mg.done)showResult();}else mg.update(dt*0.5);
   mg.draw(mgX);$('#mgStatus').textContent=mg.status();
 };
-addEventListener('keydown',e=>{if(e.code==='Escape'){if(panel==='food')closeFood();else if(panel==='stamp')closeStamp();else if(panel==='game')closeGame();}});
+addEventListener('keydown',e=>{if(e.code==='Escape'){if(panel==='food')closeFood();else if(panel==='stamp')closeStamp();else if(panel==='ach')closeAch();else if(panel==='game')closeGame();}});
 export function initUI(opt){
   refreshHud();
   const qb=$('#qualityBtn');qb.textContent='畫質：'+(opt.qLabel||(opt.high?'高':'低'));qb.onclick=()=>opt.onQuality();
@@ -501,5 +561,5 @@ export function initUI(opt){
     setTimeout(()=>{$('#hint').style.opacity='0';},9000);
     if(!stamps.size)setTimeout(()=>toast('歡迎來到<strong>月光夜市</strong>！走到攤位前面就能點餐或玩遊戲。'),600);
   });
-  if(window.claude&&window.claude.hot&&window.claude.hot.snapshot){try{window.claude.hot.snapshot(()=>({coins,stamps:[...stamps]}));}catch(e){}}
+  if(window.claude&&window.claude.hot&&window.claude.hot.snapshot){try{window.claude.hot.snapshot(snap);}catch(e){}}
 }
