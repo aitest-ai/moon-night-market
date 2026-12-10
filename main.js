@@ -1068,6 +1068,178 @@ function performerAudio(dt) {
   if (padNodes) padNodes.g.gain.setTargetAtTime(vm, AC.currentTime, 0.4);
 }
 
+/* ---------------- 夜市氛圍音效（全部 WebAudio 即時合成＋瀏覽器內建語音） ---------------- */
+const AMB = { ready: false, babble: [], sizzleGain: null, sizzleNext: 0, callNext: 6, hornNext: 25, music: null, musicStep: 0, musicT: 0, box: null };
+function ambInit() {
+  const a = ui.audio(); if (!a.AC || AMB.ready) return;
+  const AC = a.AC; AMB.ready = true;
+  const noiseBuf = (sec, brown) => { const len = AC.sampleRate * sec | 0, b = AC.createBuffer(1, len, AC.sampleRate), d = b.getChannelData(0); let last = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; } return b; };
+  const white = noiseBuf(2, false), brown = noiseBuf(3, true);
+  // 遠方交談：數層帶通雜訊，頻率與音量隨機起伏，模擬一群人說話的音節
+  for (let i = 0; i < 4; i++) {
+    const src = AC.createBufferSource(); src.buffer = white; src.loop = true; src.loopStart = Math.random();
+    const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 6; f.frequency.value = 500 + i * 250;
+    const g = AC.createGain(); g.gain.value = 0;
+    src.connect(f); f.connect(g); g.connect(a.master); src.start();
+    AMB.babble.push({ f, g, base: 450 + i * 260, next: 0 });
+  }
+  // 炸烤滋滋聲：高頻雜訊＋隨機爆點
+  const s = AC.createBufferSource(); s.buffer = white; s.loop = true;
+  const hp = AC.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3500;
+  AMB.sizzleGain = AC.createGain(); AMB.sizzleGain.gain.value = 0;
+  s.connect(hp); hp.connect(AMB.sizzleGain); AMB.sizzleGain.connect(a.master); s.start();
+  AMB.white = white;
+}
+const SIZZLE_IDS = ['chicken', 'tofu', 'sausage', 'corn', 'oyster', 'pepper', 'cake', 'sweet'];
+function ambUpdate(dt) {
+  const a = ui.audio(); if (!a.AC || !ui.started) return;
+  if (!AMB.ready) ambInit();
+  const AC = a.AC, now = AC.currentTime, cp = camera.position;
+  // 人聲：街上最熱鬧，廣場稍微少一點
+  const crowd = cp.z < -40 ? 0.7 : 1.0;
+  for (const b of AMB.babble) {
+    if (now > b.next) {
+      b.next = now + rand(0.12, 0.35);
+      b.f.frequency.setTargetAtTime(b.base * rand(0.7, 1.5), now, 0.05);
+      b.g.gain.setTargetAtTime(Math.random() < 0.55 ? rand(0.02, 0.07) * crowd : 0.004, now, 0.06);
+    }
+  }
+  // 炸烤聲：依最近的炸烤攤距離
+  let dmin = 99;
+  for (const id of SIZZLE_IDS) { const t = P['Top_' + id]; if (t) dmin = Math.min(dmin, Math.hypot(t.pos.x - cp.x, t.pos.z - cp.z)); }
+  const sv = clamp(1 - (dmin - 1.5) / 7, 0, 1) * 0.06;
+  AMB.sizzleGain.gain.setTargetAtTime(sv, now, 0.3);
+  if (sv > 0.005 && now > AMB.sizzleNext) { // 油爆的劈啪聲
+    AMB.sizzleNext = now + rand(0.05, 0.25);
+    const src = AC.createBufferSource(); src.buffer = AMB.white; const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = rand(2000, 6000); f.Q.value = 3;
+    const g = AC.createGain(); g.gain.setValueAtTime(sv * rand(2, 5), now); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+    src.connect(f); f.connect(g); g.connect(a.master); src.start(now, Math.random(), 0.05);
+  }
+  // 攤販叫賣：附近的老闆偶爾用中文語音喊一句
+  AMB.callNext -= dt;
+  if (AMB.callNext <= 0) {
+    AMB.callNext = rand(7, 14);
+    let best = null, bd = 9;
+    for (const b of bosses) { const s = STALLS.find(x => x.id === b.id); if (!s) continue; const d = Math.hypot(b.o.position.x - cp.x, b.o.position.z - cp.z); if (d < bd) { bd = d; best = s; } }
+    if (best && !ui.isMuted()) speakCall(pick(best.lines), clamp(1 - bd / 9, 0.15, 1));
+  }
+  // 遠方機車喇叭
+  AMB.hornNext -= dt;
+  if (AMB.hornNext <= 0) {
+    AMB.hornNext = rand(30, 60);
+    const t0 = now + 0.02, g = AC.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.025, t0 + 0.02); g.gain.setValueAtTime(0.025, t0 + 0.18); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
+    const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400; lp.connect(g); g.connect(a.master);
+    for (const f of [415, 523]) { const o = AC.createOscillator(); o.type = 'square'; o.frequency.value = f; o.connect(lp); o.start(t0); o.stop(t0 + 0.32); }
+  }
+  // 遊樂設施音樂：旋轉木馬（手風琴風）、摩天輪（音樂盒）
+  rideMusic(dt, AC, a.master, cp);
+}
+let zhVoice = undefined;
+function speakCall(text, vol) {
+  try {
+    if (!('speechSynthesis' in window)) return;
+    if (zhVoice === undefined) { const vs = speechSynthesis.getVoices(); zhVoice = vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /zh/i.test(v.lang)) || null; if (!vs.length) zhVoice = undefined; }
+    if (!zhVoice) return; // 沒有中文語音就略過
+    if (speechSynthesis.speaking) return;
+    const u = new SpeechSynthesisUtterance(text); u.voice = zhVoice; u.lang = zhVoice.lang; u.volume = vol * 0.8; u.rate = rand(1.05, 1.25); u.pitch = rand(0.8, 1.3);
+    speechSynthesis.speak(u);
+  } catch (e) { }
+}
+const CAROUSEL_TUNE = [67, 72, 76, 79, 76, 72, 74, 77, 81, 77, 74, 71, 72, 76, 79, 84, 79, 76, 74, 71, 67, 71, 74, 72];
+const BOX_TUNE = [84, 88, 91, 88, 86, 89, 93, 89, 84, 88, 91, 96, 93, 89, 86, 83];
+function rideMusic(dt, AC, master, cp) {
+  if (!AMB.music) { AMB.music = AC.createGain(); AMB.music.gain.value = 0; AMB.music.connect(master); }
+  let vol = 0, tune = CAROUSEL_TUNE, kind = 'car', stepLen = 0.24;
+  if (riding && riding.kind === 'ferris') { vol = 0.12; tune = BOX_TUNE; kind = 'box'; stepLen = 0.3; }
+  else if (R.carRotor) { const v = new THREE.Vector3(); R.carRotor.getWorldPosition(v); vol = clamp(1 - (Math.hypot(v.x - cp.x, v.z - cp.z) - 4) / 16, 0, 1) * 0.14; if (riding && riding.kind === 'carousel') vol = 0.16; }
+  AMB.music.gain.setTargetAtTime(vol, AC.currentTime, 0.4);
+  if (vol < 0.005) return;
+  AMB.musicT -= dt;
+  if (AMB.musicT > 0) return;
+  AMB.musicT = stepLen;
+  const n = tune[AMB.musicStep++ % tune.length], f = 440 * Math.pow(2, (n - 69) / 12), t = AC.currentTime + 0.02;
+  const g = AC.createGain(); g.connect(AMB.music);
+  if (kind === 'box') { // 音樂盒：清脆的正弦泛音
+    for (const [mul, amp] of [[1, 0.5], [2, 0.18], [3, 0.08]]) { const o = AC.createOscillator(); o.type = 'sine'; o.frequency.value = f * mul; const og = AC.createGain(); og.gain.setValueAtTime(amp, t); og.gain.exponentialRampToValueAtTime(0.0001, t + 1.2); o.connect(og); og.connect(g); o.start(t); o.stop(t + 1.25); }
+  } else { // 手風琴：兩個略微走音的方波＋顫音
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.03); g.gain.setValueAtTime(0.3, t + stepLen * 0.8); g.gain.exponentialRampToValueAtTime(0.0001, t + stepLen * 1.1);
+    const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200; lp.connect(g);
+    for (const det of [-6, 6]) { const o = AC.createOscillator(); o.type = 'square'; o.frequency.value = f; o.detune.value = det; const vib = AC.createOscillator(), vg = AC.createGain(); vib.frequency.value = 5.5; vg.gain.value = 4; vib.connect(vg); vg.connect(o.detune); o.connect(lp); o.start(t); o.stop(t + stepLen * 1.15); vib.start(t); vib.stop(t + stepLen * 1.15); }
+    if (AMB.musicStep % 2) { const b = AC.createOscillator(); b.type = 'triangle'; b.frequency.value = f / 4; const bg = AC.createGain(); bg.gain.setValueAtTime(0.25, t); bg.gain.exponentialRampToValueAtTime(0.0001, t + stepLen * 1.5); b.connect(bg); bg.connect(AMB.music); b.start(t); b.stop(t + stepLen * 1.6); }
+  }
+}
+
+/* ---------------- 集章獎勵：煙火秀 ---------------- */
+const FW = { active: false, t: 0, dur: 40, next: 0, rockets: [], bursts: [], tex: null };
+function fwTexture() {
+  if (FW.tex) return FW.tex;
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.3, 'rgba(255,255,255,0.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); FW.tex = new THREE.CanvasTexture(c); return FW.tex;
+}
+function startFireworks() {
+  FW.active = true; FW.t = 0; FW.next = 0;
+  ui.toast('恭喜集滿全部攤位！街尾廣場的天空開始放<strong>煙火</strong>了，抬頭看！');
+}
+const FW_COLORS = ['#ff4a4a', '#ffd23a', '#4ad8ff', '#7aff6a', '#ff6ad8', '#ffffff', '#ff9a3a', '#b07aff'];
+function launchRocket() {
+  const x = rand(-14, 14), z = rand(-75, -55), h = rand(24, 38);
+  const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: fwTexture(), color: '#ffe8b0', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  m.scale.setScalar(0.8); m.position.set(x, 0, z); scene.add(m);
+  FW.rockets.push({ m, h, v: rand(18, 24) });
+  fwSound('whistle', m.position);
+}
+function burst(pos) {
+  const n = MIN ? 60 : 140, col = new THREE.Color(pick(FW_COLORS)), col2 = new THREE.Color(pick(FW_COLORS));
+  const geo = new THREE.BufferGeometry(), p = new Float32Array(n * 3), c = new Float32Array(n * 3), vel = [];
+  const ring = Math.random() < 0.3;
+  for (let i = 0; i < n; i++) {
+    p.set([pos.x, pos.y, pos.z], i * 3);
+    const th = Math.random() * TAU, ph = ring ? Math.PI / 2 + rand(-0.08, 0.08) : Math.acos(rand(-1, 1)), sp = rand(9, 14);
+    vel.push(new THREE.Vector3(Math.sin(ph) * Math.cos(th) * sp, Math.cos(ph) * sp, Math.sin(ph) * Math.sin(th) * sp));
+    const k = i % 3 ? col : col2; c.set([k.r, k.g, k.b], i * 3);
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(p, 3)); geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  const mat = new THREE.PointsMaterial({ size: 1.4, map: fwTexture(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true, fog: false });
+  const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; scene.add(pts);
+  const flash = new THREE.PointLight(col, 40, 80, 2); flash.position.copy(pos); scene.add(flash);
+  FW.bursts.push({ pts, vel, t: 0, flash });
+  fwSound('boom', pos);
+}
+function fwSound(kind, pos) {
+  const a = ui.audio(); if (!a.AC) return; const AC = a.AC;
+  const d = Math.hypot(pos.x - camera.position.x, pos.y - camera.position.y, pos.z - camera.position.z);
+  const delay = kind === 'boom' ? d / 340 : 0, vol = clamp(1.4 - d / 80, 0.15, 1), t = AC.currentTime + delay + 0.02;
+  if (kind === 'whistle') {
+    const o = AC.createOscillator(), g = AC.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(900, t); o.frequency.exponentialRampToValueAtTime(2400, t + 1.2);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.02 * vol, t + 0.1); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.3); o.connect(g); g.connect(a.master); o.start(t); o.stop(t + 1.35);
+    return;
+  }
+  const o = AC.createOscillator(), g = AC.createGain(); o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.6);
+  g.gain.setValueAtTime(0.9 * vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9); o.connect(g); g.connect(a.master); o.start(t); o.stop(t + 1);
+  const len = AC.sampleRate * 1.2 | 0, b = AC.createBuffer(1, len, AC.sampleRate), ch = b.getChannelData(0);
+  for (let i = 0; i < len; i++) ch[i] = (Math.random() < 0.004 ? (Math.random() * 2 - 1) : 0) * (1 - i / len); // 劈哩啪啦
+  const s = AC.createBufferSource(); s.buffer = b; const cg = AC.createGain(); cg.gain.value = 0.5 * vol; s.connect(cg); cg.connect(a.master); s.start(t + 0.15);
+}
+function updateFireworks(dt) {
+  if (FW.active) {
+    FW.t += dt; FW.next -= dt;
+    if (FW.next <= 0 && FW.t < FW.dur) { launchRocket(); if (Math.random() < 0.35) launchRocket(); FW.next = rand(0.6, 1.6); }
+    if (FW.t > FW.dur + 4 && !FW.rockets.length && !FW.bursts.length) FW.active = false;
+    dirty = true;
+  }
+  for (const r of FW.rockets) { r.m.position.y += r.v * dt; r.m.position.x += Math.sin(r.m.position.y) * 0.02; if (r.m.position.y >= r.h) { r.done = true; scene.remove(r.m); burst(r.m.position.clone()); } }
+  FW.rockets = FW.rockets.filter(r => !r.done);
+  for (const b of FW.bursts) {
+    b.t += dt; const pa = b.pts.geometry.attributes.position;
+    for (let i = 0; i < b.vel.length; i++) { const v = b.vel[i]; v.multiplyScalar(Math.pow(0.35, dt)); v.y -= 4.5 * dt; pa.setXYZ(i, pa.getX(i) + v.x * dt, pa.getY(i) + v.y * dt, pa.getZ(i) + v.z * dt); }
+    pa.needsUpdate = true; b.pts.material.opacity = Math.max(0, 1 - b.t / 2.4); b.pts.material.size = 1.4 * (1 - b.t / 4);
+    b.flash.intensity = Math.max(0, 40 * (1 - b.t / 0.35));
+    if (b.t > 2.4) { scene.remove(b.pts); scene.remove(b.flash); b.pts.geometry.dispose(); b.pts.material.dispose(); b.done = true; }
+  }
+  FW.bursts = FW.bursts.filter(b => !b.done);
+}
+
 /* ---------------- 操作 ---------------- */
 const player = { x: 0, z: 31.5, yaw: 0, pitch: 0.02, bob: 0 };
 const keys = {};
@@ -1126,7 +1298,8 @@ function tick() {
     return;
   }
   updateRides(dt);
-  if (ui.started) { buskerMusic(dt); performerAudio(dt); }
+  if (ui.started) { buskerMusic(dt); performerAudio(dt); ambUpdate(dt); }
+  updateFireworks(dt);
   updatePerformers(dt);
   if (waveT > 0) { waveT -= dt; if (waveT <= 0 && busker) play(busker, 'Idle', 0.4); }
   if (ui.started && !ui.panel && !riding) {
@@ -1238,6 +1411,7 @@ async function boot() {
     if (Object.keys(CHAR).length) { placeCharacters(); setupPerformers(); }
     else if (!FALLBACK) setTimeout(() => ui.toast('人物模型沒有載入成功，先讓你逛空蕩蕩的夜市。'), 3000);
     ui.onRide = onRideInteract;
+    ui.onAllStamps = startFireworks;
     loadTxt.textContent = '準備好了';
     bar.style.width = '100%';
     $('#startBtn').disabled = false; $('#startBtn').textContent = '進場逛逛';
@@ -1253,5 +1427,5 @@ async function boot() {
   }
   tick();
 }
-window.__nm = { get stallsBReady() { return stallsBReady; }, get ridesReady() { return ridesReady; }, get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
+window.__nm = { fireworks: () => startFireworks(), FW, burstAt: (x, y, z) => burst(new THREE.Vector3(x, y, z)), get stallsBReady() { return stallsBReady; }, get ridesReady() { return ridesReady; }, get slow() { return slowMode; }, enterSlow, Q, P, scene, camera, player, renderer, bosses, npcs, R, startRide, open: id => ui.interact(id), get riding() { return riding; } };
 boot();

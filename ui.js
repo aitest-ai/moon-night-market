@@ -153,17 +153,19 @@ $('#foodBuy').addEventListener('click',()=>{
   const first=!stamps.has(d.id);stamps.add(d.id);sfx.coin();setTimeout(sfx.eat,250);
   closeFood();spend(d.price);
   toast(`吃了<strong>${d.item}</strong>。${d.eat}`+(first?`<br>集章 +1（${stamps.size}/${FOODS.length}）`:''));
-  if(first&&stamps.size===FOODS.length)setTimeout(()=>{sfx.win();toast(`${FOODS.length} 攤全部吃過！你是<strong>月光夜市美食家</strong>。`);},1200);
+  if(first&&FOODS.every(f=>stamps.has(f.id)))setTimeout(()=>{sfx.win();toast(`${FOODS.length} 攤全部吃過！你是<strong>月光夜市美食家</strong>。`);if(ui.onAllStamps)setTimeout(ui.onAllStamps,1500);},1200);
 });
 function openStamp(){
   panel='stamp';$('#stampPanel').hidden=false;sync();
   $('#stampGrid').innerHTML=FOODS.map(f=>`<div class="stamp${stamps.has(f.id)?' got':''}">${f.item}</div>`).join('');
-  $('#stampSays').textContent=stamps.size===FOODS.length?`${FOODS.length} 攤全吃過了，你是月光夜市美食家。`:`${FOODS.length} 攤都吃過，就是月光夜市美食家。還差 ${FOODS.length-stamps.size} 攤。`;
+  const allDone=FOODS.every(f=>stamps.has(f.id));$('#fwBtn').hidden=!allDone;
+  $('#stampSays').textContent=allDone?`${FOODS.length} 攤全吃過了，你是月光夜市美食家。`:`${FOODS.length} 攤都吃過，就是月光夜市美食家。還差 ${FOODS.length-stamps.size} 攤。`;
 }
 function closeStamp(){panel=null;$('#stampPanel').hidden=true;sync();}
 $('#stampBtn').addEventListener('click',()=>{if(started&&!panel)openStamp();});
 $('#stampClose').addEventListener('click',closeStamp);
-$('#muteBtn').addEventListener('click',()=>{muted=!muted;if(master)master.gain.value=muted?0:.7;$('#muteBtn').textContent='聲音：'+(muted?'關':'開');});
+$('#fwBtn').addEventListener('click',()=>{closeStamp();if(ui.onAllStamps)ui.onAllStamps();});
+$('#muteBtn').addEventListener('click',()=>{muted=!muted;try{if(muted&&window.speechSynthesis)speechSynthesis.cancel();}catch(e){}if(master)master.gain.value=muted?0:.7;$('#muteBtn').textContent='聲音：'+(muted?'關':'開');});
 
 /* ---------------- 小遊戲框架 ---------------- */
 const mgC=$('#mgCanvas'),mgX=mgC.getContext('2d');
@@ -468,6 +470,7 @@ function shade(hex){const n=parseInt(hex.slice(1),16),r=(n>>16)*.55|0,g=((n>>8)&
 
 export const ui={started:false,panel:null,mgResize:()=>{if(mg)mgResize();}};
 ui.toast=toast;
+ui.isMuted=()=>muted;
 ui.sfx=sfx;
 ui.trySpend=n=>{if(coins<n){toast('錢不夠了，先去吃點東西或玩遊戲賺一點吧。');return false;}spend(n);sfx.coin();return true;};
 ui.audio=()=>({AC,master});
